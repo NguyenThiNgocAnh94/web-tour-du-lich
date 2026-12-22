@@ -3,8 +3,8 @@ import {
   ORDER_STATUS_META,
   type BookingOrder,
   type UserProfile,
-} from '../types/tour'
-import { formatCurrencyVND } from '../utils/format'
+} from '../../shared/types/tour'
+import { formatCurrencyVND } from '../../shared/utils/format'
 
 export type MemberSectionKey =
   | 'profile'
@@ -91,35 +91,35 @@ export function MemberPage({
           <aside className="card member-sidebar-card" aria-label="Menu tài khoản">
             <button
               type="button"
-              className={`sidebar-nav-item ${activeSection === 'profile' ? 'active' : ''}`}
+              className={`client-sidebar-item ${activeSection === 'profile' ? 'active' : ''}`}
               onClick={() => setActiveSection('profile')}
             >
               Hồ sơ cá nhân
             </button>
             <button
               type="button"
-              className={`sidebar-nav-item ${activeSection === 'edit-profile' ? 'active' : ''}`}
+              className={`client-sidebar-item ${activeSection === 'edit-profile' ? 'active' : ''}`}
               onClick={() => setActiveSection('edit-profile')}
             >
               Cập nhật hồ sơ
             </button>
             <button
               type="button"
-              className={`sidebar-nav-item ${activeSection === 'change-password' ? 'active' : ''}`}
+              className={`client-sidebar-item ${activeSection === 'change-password' ? 'active' : ''}`}
               onClick={() => setActiveSection('change-password')}
             >
               Đổi mật khẩu
             </button>
             <button
               type="button"
-              className={`sidebar-nav-item ${activeSection === 'orders' ? 'active' : ''}`}
+              className={`client-sidebar-item ${activeSection === 'orders' ? 'active' : ''}`}
               onClick={() => setActiveSection('orders')}
             >
               Đơn đặt tour
             </button>
             <button
               type="button"
-              className="sidebar-nav-item"
+              className="client-sidebar-item"
               onClick={onLogout}
             >
               Đăng xuất
@@ -258,6 +258,10 @@ export function MemberPage({
                                 <span>
                                   <strong>Khởi hành:</strong>{' '}
                                   {order.ngayKhoiHanh}
+                                </span>
+                                <span>
+                                  <strong>Cập nhật gần nhất:</strong>{' '}
+                                  {order.ngayCapNhatGanNhat ?? order.ngayDat}
                                 </span>
                                 <span>
                                   <strong>Đã thu:</strong>{' '}

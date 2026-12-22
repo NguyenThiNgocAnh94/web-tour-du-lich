@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { TourThumbnail } from '../components/TourThumbnail'
-import type { Tour, UserProfile } from '../types/tour'
-import { formatCurrencyVND } from '../utils/format'
+import { TourThumbnail } from '../../shared/components/TourThumbnail'
+import type { Tour, UserProfile } from '../../shared/types/tour'
+import { formatCurrencyVND } from '../../shared/utils/format'
 
 interface TourDetailPageProps {
   tour: Tour
+  pendingSeats: number
   currentUser: UserProfile | null
   onBack: () => void
   onRequireLogin: () => void
@@ -16,11 +17,13 @@ interface TourDetailPageProps {
     soDienThoai: string
     email: string
     diaChi: string
+    ghiChu: string
   }) => void
 }
 
 export function TourDetailPage({
   tour,
+  pendingSeats,
   currentUser,
   onBack,
   onRequireLogin,
@@ -34,10 +37,19 @@ export function TourDetailPage({
   const [soDienThoai, setSoDienThoai] = useState(currentUser?.soDienThoai ?? '')
   const [email, setEmail] = useState(currentUser?.email ?? '')
   const [diaChi, setDiaChi] = useState(currentUser?.diaChi ?? '')
+  const [ghiChu, setGhiChu] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
 
   const safePassengers = Math.max(1, passengerCount)
   const totalAmount = tour.gia * safePassengers
+  const isOverCapacity = safePassengers > tour.soChoConLai
+  const itineraryDestinations = Array.from(
+    new Set(
+      tour.lichTrinh
+        .map((item) => item.diemDen?.trim())
+        .filter((d): d is string => Boolean(d)),
+    ),
+  )
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -55,7 +67,7 @@ export function TourDetailPage({
 
     if (safePassengers > tour.soChoConLai) {
       setErrorMsg(
-        `Số hành khách (${safePassengers}) vượt quá số chỗ còn lại (${tour.soChoConLai} chỗ).`,
+        `Số hành khách (${safePassengers}) vượt quá số chỗ còn lại (${tour.soChoConLai} chỗ). Hiện tour có ${pendingSeats} chỗ đang chờ xác nhận.`,
       )
       return
     }
@@ -68,6 +80,7 @@ export function TourDetailPage({
       soDienThoai: soDienThoai.trim(),
       email: email.trim(),
       diaChi: diaChi.trim(),
+      ghiChu: ghiChu.trim(),
     })
   }
 
@@ -84,6 +97,8 @@ export function TourDetailPage({
             <TourThumbnail
               theme={tour.thumbnailTheme}
               title={tour.tenTour}
+              imageUrl={tour.anhBiaUrl}
+              tagLabel={tour.diemDen}
               large
             />
 
@@ -92,17 +107,38 @@ export function TourDetailPage({
               {tour.diemDen} · {tour.soNgay} ngày ·{' '}
               {tour.soChoConLai > 0
                 ? `Còn ${tour.soChoConLai} chỗ`
-                : 'Hết chỗ'}
+                : 'Hết chỗ'}{' '}
+              · Đang chờ xác nhận: {pendingSeats} chỗ · Cập nhật gần nhất:{' '}
+              {tour.ngayCapNhatGanNhat}
             </div>
             <p className="detail-desc">{tour.moTa}</p>
 
             <section className="card itinerary-card" aria-label="Lịch trình tour">
-              <h3>Lịch trình</h3>
+              <h3>Lịch trình & Điểm đến</h3>
+              {itineraryDestinations.length > 0 && (
+                <div className="itinerary-dest-summary">
+                  <span>Điểm đến trong lịch trình ({tour.diemDen}):</span>
+                  <div className="itinerary-dest-chips">
+                    {itineraryDestinations.map((dest) => (
+                      <span key={dest} className="itinerary-dest-chip">
+                        {dest}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="itinerary-list">
                 {tour.lichTrinh.map((item) => (
                   <div key={item.day} className="itinerary-item">
-                    <div className="itinerary-day-title">
-                      Ngày {item.day}: {item.title}
+                    <div className="itinerary-day-header">
+                      <div className="itinerary-day-title">
+                        Ngày {item.day}: {item.title}
+                      </div>
+                      {item.diemDen && (
+                        <span className="itinerary-day-place">
+                          Điểm đến: {item.diemDen}
+                        </span>
+                      )}
                     </div>
                     <div className="itinerary-day-desc">{item.description}</div>
                   </div>
@@ -114,6 +150,23 @@ export function TourDetailPage({
           {/* Cột phải: Form Đặt tour theo đúng mẫu trang 2 */}
           <aside className="card booking-card" aria-label="Biểu mẫu đặt tour">
             <h2>Đặt tour</h2>
+
+            <div className="booking-seat-status">
+              <div>
+                <span>Còn trống</span>
+                <strong>{tour.soChoConLai} chỗ</strong>
+              </div>
+              <div>
+                <span>Chờ xác nhận</span>
+                <strong style={{ color: pendingSeats > 0 ? '#b45309' : 'var(--primary)' }}>
+                  {pendingSeats} chỗ
+                </strong>
+              </div>
+              <div>
+                <span>Tổng chỗ</span>
+                <strong>{tour.soChoToiDa} chỗ</strong>
+              </div>
+            </div>
 
             <form className="booking-form" onSubmit={handleSubmit}>
               <div className="field-group">
@@ -143,15 +196,23 @@ export function TourDetailPage({
                   id="book-passengers"
                   type="number"
                   min={1}
-                  max={Math.max(1, tour.soChoConLai)}
                   required
                   className="input-control"
                   value={passengerCount}
                   onChange={(e) => {
                     const parsed = Number.parseInt(e.target.value, 10)
                     setPassengerCount(Number.isNaN(parsed) ? 1 : Math.max(1, parsed))
+                    setErrorMsg('')
                   }}
                 />
+                {isOverCapacity && (
+                  <div className="client-inline-notice" style={{ marginTop: 4, marginBottom: 0 }}>
+                    Số khách ({safePassengers}) đang vượt quá số chỗ còn lại (
+                    {tour.soChoConLai} chỗ). Hiện có{' '}
+                    <strong>{pendingSeats} chỗ</strong> đang ở trạng thái chờ
+                    xác nhận.
+                  </div>
+                )}
               </div>
 
               <div className="field-group">
@@ -211,6 +272,20 @@ export function TourDetailPage({
                   placeholder="Số nhà, đường, quận/huyện, tỉnh/thành"
                   value={diaChi}
                   onChange={(e) => setDiaChi(e.target.value)}
+                />
+              </div>
+
+              <div className="field-group">
+                <label className="field-label" htmlFor="book-note">
+                  Ghi chú (tùy chọn)
+                </label>
+                <input
+                  id="book-note"
+                  type="text"
+                  className="input-control"
+                  placeholder="Yêu cầu ăn uống, phòng, trẻ em..."
+                  value={ghiChu}
+                  onChange={(e) => setGhiChu(e.target.value)}
                 />
               </div>
 
