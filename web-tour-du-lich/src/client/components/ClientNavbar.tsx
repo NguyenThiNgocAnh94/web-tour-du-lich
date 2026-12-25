@@ -1,39 +1,28 @@
 import { useState } from 'react'
-import type { UserProfile } from '../types/tour'
+import thalassaLogoWhite from '../../assets/thalassa-logo-white.png'
+import type { UserProfile } from '../../shared/types/tour'
 
-export type PublicNavKey = 'home' | 'tours' | 'my-orders'
+export type ClientNavKey = 'home' | 'tours' | 'my-orders' | 'login'
 
-interface NavbarProps {
-  activeNav: PublicNavKey
+interface ClientNavbarProps {
+  activeNav: ClientNavKey
   currentUser: UserProfile | null
-  onNavigate: (target: PublicNavKey) => void
-  onOpenAuth: (mode: 'login' | 'register') => void
+  onNavigate: (path: string) => void
   onLogout: () => void
-  onOpenAdmin: () => void
 }
 
-export function BrandLogoIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <rect width="24" height="24" rx="6" fill="#0f766e" />
-      <path
-        d="M6 15.5L10.2 10.5L13.4 13.8L16.2 10L18.5 15.5H6Z"
-        fill="#ffffff"
-      />
-      <circle cx="16" cy="7.5" r="1.5" fill="#56ebd3" />
-    </svg>
-  )
-}
-
-export function Navbar({
+export function ClientNavbar({
   activeNav,
   currentUser,
   onNavigate,
-  onOpenAuth,
   onLogout,
-  onOpenAdmin,
-}: NavbarProps) {
+}: ClientNavbarProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  const handleNav = (path: string) => {
+    setMobileMenuOpen(false)
+    onNavigate(path)
+  }
 
   return (
     <header className="top-navbar">
@@ -42,34 +31,40 @@ export function Navbar({
           <button
             type="button"
             className="brand-logo"
-            onClick={() => onNavigate('home')}
+            onClick={() => handleNav('/')}
+            aria-label="THALASSA — Trang chủ"
           >
-            <BrandLogoIcon />
-            <span>Tour Du Lịch</span>
+            <img
+              src={thalassaLogoWhite}
+              alt="THALASSA."
+              className="brand-logo-img"
+            />
           </button>
 
-          <nav className="nav-links" aria-label="Điều hướng chính">
+          <nav className="nav-links" aria-label="Điều hướng khách hàng">
             <button
               type="button"
               className={`nav-link ${activeNav === 'home' ? 'active' : ''}`}
-              onClick={() => onNavigate('home')}
+              onClick={() => handleNav('/')}
             >
               Trang chủ
             </button>
             <button
               type="button"
               className={`nav-link ${activeNav === 'tours' ? 'active' : ''}`}
-              onClick={() => onNavigate('tours')}
+              onClick={() => handleNav('/tours')}
             >
               Xem tour
             </button>
-            <button
-              type="button"
-              className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
-              onClick={() => onNavigate('my-orders')}
-            >
-              Đơn của tôi
-            </button>
+            {currentUser?.role !== 'admin' && (
+              <button
+                type="button"
+                className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
+                onClick={() => handleNav('/member')}
+              >
+                Đơn của tôi
+              </button>
+            )}
           </nav>
         </div>
 
@@ -79,33 +74,45 @@ export function Navbar({
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
-                onClick={() => onOpenAuth('login')}
+                onClick={() => handleNav('/login')}
               >
                 Đăng nhập
               </button>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => onOpenAuth('register')}
+                onClick={() => handleNav('/register')}
               >
                 Đăng ký
               </button>
             </>
           ) : (
             <>
-              <div className="user-pill">
+              <button
+                type="button"
+                className="user-pill"
+                style={{ cursor: 'pointer' }}
+                onClick={() =>
+                  handleNav(
+                    currentUser.role === 'admin' ? '/admin/reports' : '/member',
+                  )
+                }
+              >
                 <span className="user-avatar-dot">
                   {currentUser.hoTen.trim().charAt(0).toUpperCase()}
                 </span>
                 <span>{currentUser.hoTen}</span>
-              </div>
+                <span className="user-role-tag">
+                  {currentUser.role === 'admin' ? 'Admin' : 'Khách hàng'}
+                </span>
+              </button>
               {currentUser.role === 'admin' && (
                 <button
                   type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={onOpenAdmin}
+                  className="btn btn-primary btn-sm"
+                  onClick={() => handleNav('/admin/reports')}
                 >
-                  Quản trị
+                  Cổng Quản trị
                 </button>
               )}
               <button
@@ -135,7 +142,7 @@ export function Navbar({
           style={{
             paddingTop: 8,
             paddingBottom: 12,
-            borderTop: '1px solid var(--border-light)',
+            borderTop: '1px solid rgba(135, 174, 206, 0.28)',
             display: 'flex',
             gap: 12,
             flexWrap: 'wrap',
@@ -144,33 +151,34 @@ export function Navbar({
           <button
             type="button"
             className={`nav-link ${activeNav === 'home' ? 'active' : ''}`}
-            onClick={() => {
-              onNavigate('home')
-              setMobileMenuOpen(false)
-            }}
+            onClick={() => handleNav('/')}
           >
             Trang chủ
           </button>
           <button
             type="button"
             className={`nav-link ${activeNav === 'tours' ? 'active' : ''}`}
-            onClick={() => {
-              onNavigate('tours')
-              setMobileMenuOpen(false)
-            }}
+            onClick={() => handleNav('/tours')}
           >
             Xem tour
           </button>
-          <button
-            type="button"
-            className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
-            onClick={() => {
-              onNavigate('my-orders')
-              setMobileMenuOpen(false)
-            }}
-          >
-            Đơn của tôi
-          </button>
+          {currentUser?.role !== 'admin' ? (
+            <button
+              type="button"
+              className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
+              onClick={() => handleNav('/member')}
+            >
+              Đơn của tôi
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="nav-link"
+              onClick={() => handleNav('/admin/reports')}
+            >
+              Cổng Quản trị
+            </button>
+          )}
         </div>
       )}
     </header>
