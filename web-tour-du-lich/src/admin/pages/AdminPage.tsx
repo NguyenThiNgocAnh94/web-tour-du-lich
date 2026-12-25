@@ -3,12 +3,19 @@ import { TourThumbnail } from '../../shared/components/TourThumbnail'
 import {
   DESTINATION_CITY_DIRECTORY,
   MONTHLY_REVENUE_MOCK,
+  PROMO_CAMPAIGNS,
   inferTourRegion,
 } from '../../shared/data/mockData'
+import {
+  getDaysUntilDeparture,
+  getWaitlistPosition,
+  isOrderReadyForForfeiture,
+} from '../../shared/lib/waitlistEngine'
 import {
   ORDER_STATUS_META,
   TOUR_REGION_LABELS,
   TOUR_REGION_OPTIONS,
+  isTerminalOrderStatus,
   type BookingOrder,
   type OrderStatus,
   type Tour,
@@ -53,6 +60,7 @@ interface AdminPageProps {
   }) => Promise<boolean> | boolean
   onSaveTour: (tour: Omit<Tour, 'id'> & { id?: string }) => void
   onDeleteTour: (tourId: string) => void
+  onProcessOverdueWaitlist: () => void
   onGoPublicSite: () => void
   onLogout: () => void
 }
@@ -72,6 +80,7 @@ export function AdminPage({
   onCreateAdmin,
   onSaveTour,
   onDeleteTour,
+  onProcessOverdueWaitlist,
   onGoPublicSite,
   onLogout,
 }: AdminPageProps) {
@@ -93,6 +102,7 @@ export function AdminPage({
   const [tourSearch, setTourSearch] = useState('')
   const [tourRegionFilter, setTourRegionFilter] = useState<'all' | TourRegion>('all')
   const [tourCityFilter, setTourCityFilter] = useState('all')
+  const [tourPromoFilter, setTourPromoFilter] = useState<'all' | 'promo_only' | 'regular_only'>('all')
 
   // Modal ghi nhận thanh toán
   const [paymentModal, setPaymentModal] = useState<{
@@ -106,24 +116,36 @@ export function AdminPage({
   const [tourModalOpen, setTourModalOpen] = useState(false)
   const [editingTour, setEditingTour] = useState<Tour | null>(null)
   const [tourForm, setTourForm] = useState<{
+    maTour: string
     tenTour: string
     diemDen: string
+    diemKhoiHanh: string
     khuVuc: TourRegion
     soNgay: number
     ngayKhoiHanh: string
     gia: number
+    isPromo: boolean
+    chuongTrinhUuDai: string
+    giaGoc: number
+    suatUuDai: number
     soChoToiDa: number
     moTa: string
     thumbnailTheme: Tour['thumbnailTheme']
     anhBiaUrl: string
     lichTrinh: TourScheduleDay[]
   }>({
+    maTour: '',
     tenTour: '',
     diemDen: '',
+    diemKhoiHanh: 'TP. Hồ Chí Minh',
     khuVuc: 'mien_bac',
     soNgay: 3,
     ngayKhoiHanh: '20/01/2027',
     gia: 3500000,
+    isPromo: false,
+    chuongTrinhUuDai: PROMO_CAMPAIGNS[0].id,
+    giaGoc: 0,
+    suatUuDai: 5,
     soChoToiDa: 20,
     moTa: '',
     thumbnailTheme: 'halong',
@@ -138,8 +160,15 @@ export function AdminPage({
         sum + ord.thanhToanList.reduce((s, p) => s + p.soTien, 0),
       0,
     )
-    const totalBooked = orders.filter((o) => o.trangThai !== 'da_huy').length
-    const totalCancelled = orders.filter((o) => o.trangThai === 'da_huy').length
+    const totalBooked = orders.filter(
+      (o) =>
+        o.trangThai !== 'da_huy' &&
+        o.trangThai !== 'mat_coc' &&
+        o.trangThai !== 'danh_sach_cho',
+    ).length
+    const totalCancelled = orders.filter(
+      (o) => o.trangThai === 'da_huy' || o.trangThai === 'mat_coc',
+    ).length
     return { totalRevenue, totalBooked, totalCancelled }
   }, [orders])
 
@@ -196,7 +225,12 @@ export function AdminPage({
 
   const bookingFilterStats = useMemo(() => {
     const totalValue = filteredOrders
-      .filter((o) => o.trangThai !== 'da_huy')
+      .filter(
+        (o) =>
+          o.trangThai !== 'da_huy' &&
+          o.trangThai !== 'mat_coc' &&
+          o.trangThai !== 'danh_sach_cho',
+      )
       .reduce((sum, o) => sum + o.tongTien, 0)
     const totalCollected = filteredOrders.reduce(
       (sum, o) => sum + o.thanhToanList.reduce((s, p) => s + p.soTien, 0),
@@ -205,13 +239,21 @@ export function AdminPage({
     const pendingCount = filteredOrders.filter(
       (o) => o.trangThai === 'cho_xac_nhan',
     ).length
+    const waitlistCount = orders.filter(
+      (o) => o.trangThai === 'danh_sach_cho',
+    ).length
+    const overdueCount = orders.filter((o) =>
+      isOrderReadyForForfeiture(o),
+    ).length
     return {
       count: filteredOrders.length,
       pendingCount,
+      waitlistCount,
+      overdueCount,
       totalValue,
       totalCollected,
     }
-  }, [filteredOrders])
+  }, [filteredOrders, orders])
 
   const detailOrder = detailOrderId
     ? orders.find((o) => o.id === detailOrderId) ?? null
@@ -253,6 +295,13 @@ export function AdminPage({
     const kw = tourSearch.trim().toLowerCase()
     return tours.filter((t) => {
       if (t.daXoaMem) return false
+      const hasPromo = Boolean(t.chuongTrinhUuDai || (t.giaGoc && t.giaGoc > t.gia))
+      if (tourPromoFilter === 'promo_only' && !hasPromo) {
+        return false
+      }
+      if (tourPromoFilter === 'regular_only' && hasPromo) {
+        return false
+      }
       if (
         tourRegionFilter !== 'all' &&
         inferTourRegion(t.diemDen, t.khuVuc) !== tourRegionFilter
@@ -265,10 +314,11 @@ export function AdminPage({
       if (!kw) return true
       return (
         t.tenTour.toLowerCase().includes(kw) ||
-        t.diemDen.toLowerCase().includes(kw)
+        t.diemDen.toLowerCase().includes(kw) ||
+        (t.maTour?.toLowerCase().includes(kw) ?? false)
       )
     })
-  }, [tours, tourSearch, tourRegionFilter, tourCityFilter])
+  }, [tours, tourSearch, tourRegionFilter, tourCityFilter, tourPromoFilter])
 
   const openPaymentModal = (
     order: BookingOrder,
@@ -306,12 +356,18 @@ export function AdminPage({
   const openCreateTourModal = () => {
     setEditingTour(null)
     setTourForm({
+      maTour: '',
       tenTour: '',
       diemDen: '',
+      diemKhoiHanh: 'TP. Hồ Chí Minh',
       khuVuc: 'mien_bac',
       soNgay: 3,
       ngayKhoiHanh: '25/01/2027',
       gia: 3500000,
+      isPromo: false,
+      chuongTrinhUuDai: PROMO_CAMPAIGNS[0].id,
+      giaGoc: 4200000,
+      suatUuDai: 6,
       soChoToiDa: 20,
       moTa: '',
       thumbnailTheme: 'halong',
@@ -336,13 +392,25 @@ export function AdminPage({
 
   const openEditTourModal = (tour: Tour) => {
     setEditingTour(tour)
+    const hasPromo = Boolean(
+      tour.chuongTrinhUuDai || (tour.giaGoc && tour.giaGoc > tour.gia),
+    )
     setTourForm({
+      maTour: tour.maTour ?? '',
       tenTour: tour.tenTour,
       diemDen: tour.diemDen,
+      diemKhoiHanh: tour.diemKhoiHanh ?? 'TP. Hồ Chí Minh',
       khuVuc: inferTourRegion(tour.diemDen, tour.khuVuc),
       soNgay: tour.soNgay,
       ngayKhoiHanh: tour.ngayKhoiHanh,
       gia: tour.gia,
+      isPromo: hasPromo,
+      chuongTrinhUuDai: tour.chuongTrinhUuDai ?? PROMO_CAMPAIGNS[0].id,
+      giaGoc:
+        tour.giaGoc && tour.giaGoc > tour.gia
+          ? tour.giaGoc
+          : Math.round(tour.gia * 1.15),
+      suatUuDai: tour.suatUuDai ?? 5,
       soChoToiDa: tour.soChoToiDa,
       moTa: tour.moTa,
       thumbnailTheme: tour.thumbnailTheme,
@@ -413,17 +481,29 @@ export function AdminPage({
           item.description.trim() || 'Tham quan và trải nghiệm địa phương.',
       }))
 
+    const currentPrice = Number(tourForm.gia) || 0
+    const promoEnabled = tourForm.isPromo
+    const parsedOriginal = Number(tourForm.giaGoc) || 0
+
     onSaveTour({
       id: editingTour?.id,
+      maTour: tourForm.maTour.trim() || undefined,
       tenTour: tourForm.tenTour.trim(),
       diemDen: tourForm.diemDen.trim(),
+      diemKhoiHanh: tourForm.diemKhoiHanh.trim() || undefined,
       khuVuc: tourForm.khuVuc,
       soNgay: Number(tourForm.soNgay) || 1,
       ngayKhoiHanh: tourForm.ngayKhoiHanh.trim(),
       ngayKhoiHanhList: editingTour?.ngayKhoiHanhList ?? [
         tourForm.ngayKhoiHanh.trim(),
       ],
-      gia: Number(tourForm.gia) || 0,
+      gia: currentPrice,
+      giaGoc:
+        promoEnabled && parsedOriginal > currentPrice
+          ? parsedOriginal
+          : undefined,
+      suatUuDai: promoEnabled ? Math.max(1, Number(tourForm.suatUuDai) || 1) : undefined,
+      chuongTrinhUuDai: promoEnabled ? tourForm.chuongTrinhUuDai : undefined,
       soChoToiDa: Number(tourForm.soChoToiDa) || 1,
       soChoConLai: editingTour
         ? Math.min(editingTour.soChoConLai, Number(tourForm.soChoToiDa) || 1)
@@ -452,8 +532,12 @@ export function AdminPage({
 
   const renderOrderRow = (order: BookingOrder) => {
     const statusMeta = ORDER_STATUS_META[order.trangThai]
-    const isTerminal =
-      order.trangThai === 'da_di_tour' || order.trangThai === 'da_huy'
+    const isTerminal = isTerminalOrderStatus(order.trangThai)
+    const isWaitlist = order.trangThai === 'danh_sach_cho'
+    const waitlistPos = isWaitlist ? getWaitlistPosition(orders, order) : 0
+    const linkedTour = tours.find((t) => t.id === order.tourId)
+    const overdueWarning = isOrderReadyForForfeiture(order)
+    const daysUntil = getDaysUntilDeparture(order.ngayKhoiHanh)
     const daThu = order.thanhToanList.reduce((sum, p) => sum + p.soTien, 0)
 
     return (
@@ -463,6 +547,11 @@ export function AdminPage({
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             Đặt: {order.ngayDat}
           </div>
+          {isWaitlist && waitlistPos > 0 && (
+            <div style={{ fontSize: 11.5, color: '#6d28d9', fontWeight: 700 }}>
+              Hàng chờ #{waitlistPos}
+            </div>
+          )}
         </div>
         <div>
           <div style={{ fontWeight: 600 }}>{order.khachHang}</div>
@@ -474,7 +563,19 @@ export function AdminPage({
           <div className="admin-order-tour-name">{order.tenTour}</div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
             KH: {order.ngayKhoiHanh} · {order.soKhach} khách
+            {isWaitlist && linkedTour
+              ? ` (Tour còn ${linkedTour.soChoConLai} chỗ)`
+              : ''}
           </div>
+          {overdueWarning && (
+            <div style={{ fontSize: 11.5, color: '#b45309', fontWeight: 600, marginTop: 2 }}>
+              ⚠ Sắp khởi hành (
+              {daysUntil !== null && daysUntil >= 0
+                ? `còn ${daysUntil} ngày`
+                : 'quá hạn'}
+              ) — Chưa xác nhận/TT đủ
+            </div>
+          )}
         </div>
         <div>
           <div style={{ fontWeight: 700, color: 'var(--primary)' }}>
@@ -484,10 +585,15 @@ export function AdminPage({
             Đã thu: {formatCurrencyVND(daThu)}
           </div>
         </div>
-        <div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span className={`status-badge ${statusMeta.badgeClass}`}>
             {statusMeta.label}
           </span>
+          {order.xacNhanDiTour && !isTerminal && !isWaitlist && (
+            <span style={{ fontSize: 11, color: '#15803d', fontWeight: 600 }}>
+              ✓ Khách đã xác nhận đi
+            </span>
+          )}
         </div>
         <div className="admin-row-actions">
           <button
@@ -498,22 +604,41 @@ export function AdminPage({
           >
             Điều chỉnh
           </button>
-          <button
-            type="button"
-            className="btn btn-outline btn-xs"
-            disabled={order.trangThai !== 'cho_xac_nhan'}
-            onClick={() =>
-              onTransitionOrder(
-                order.id,
-                'da_xac_nhan',
-                undefined,
-                'Xác nhận nhanh từ danh sách',
-              )
-            }
-            title="Chuyển sang Đã xác nhận"
-          >
-            Xác nhận
-          </button>
+          {isWaitlist ? (
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              disabled={(linkedTour?.soChoConLai ?? 0) < order.soKhach}
+              onClick={() =>
+                onTransitionOrder(
+                  order.id,
+                  'cho_xac_nhan',
+                  undefined,
+                  'Admin chuyển từ danh sách chờ sang Chờ xác nhận',
+                )
+              }
+              title="Chuyển từ Danh sách chờ sang đơn chính thức"
+            >
+              Chuyển vào đơn
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              disabled={order.trangThai !== 'cho_xac_nhan'}
+              onClick={() =>
+                onTransitionOrder(
+                  order.id,
+                  'da_xac_nhan',
+                  undefined,
+                  'Xác nhận nhanh từ danh sách',
+                )
+              }
+              title="Chuyển sang Đã xác nhận"
+            >
+              Xác nhận
+            </button>
+          )}
           {order.trangThai === 'da_xac_nhan' && (
             <button
               type="button"
@@ -524,15 +649,17 @@ export function AdminPage({
               Đặt cọc
             </button>
           )}
-          <button
-            type="button"
-            className="btn btn-outline btn-xs"
-            disabled={order.trangThai !== 'da_dat_coc'}
-            onClick={() => openPaymentModal(order, 'da_thanh_toan')}
-            title="Ghi nhận đã thanh toán"
-          >
-            Đã thanh toán
-          </button>
+          {!isWaitlist && (
+            <button
+              type="button"
+              className="btn btn-outline btn-xs"
+              disabled={order.trangThai !== 'da_dat_coc'}
+              onClick={() => openPaymentModal(order, 'da_thanh_toan')}
+              title="Ghi nhận đã thanh toán"
+            >
+              Đã thanh toán
+            </button>
+          )}
           {order.trangThai === 'da_thanh_toan' && (
             <button
               type="button"
@@ -549,6 +676,23 @@ export function AdminPage({
               Đã đi tour
             </button>
           )}
+          {overdueWarning && (
+            <button
+              type="button"
+              className="btn btn-danger-outline btn-xs"
+              onClick={() =>
+                onTransitionOrder(
+                  order.id,
+                  'mat_coc',
+                  undefined,
+                  'Quá hạn xác nhận & thanh toán trước 2 ngày — mất cọc, chuyển chỗ DS chờ',
+                )
+              }
+              title="Đánh dấu mất cọc và tự động chuyển chỗ sang danh sách chờ"
+            >
+              Mất cọc &amp; Chuyển chờ
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-ghost-border btn-xs"
@@ -558,7 +702,9 @@ export function AdminPage({
                 order.id,
                 'da_huy',
                 undefined,
-                'Hủy nhanh từ danh sách quản trị',
+                isWaitlist
+                  ? 'Admin hủy đăng ký danh sách chờ'
+                  : 'Hủy nhanh từ danh sách quản trị',
               )
             }
           >
@@ -727,8 +873,10 @@ export function AdminPage({
                 <strong>{bookingFilterStats.count} đơn</strong>
               </div>
               <div className="card admin-summary-chip">
-                <span>Chờ xác nhận</span>
-                <strong>{bookingFilterStats.pendingCount} đơn</strong>
+                <span>Chờ xác nhận / DS chờ</span>
+                <strong>
+                  {bookingFilterStats.pendingCount} / {bookingFilterStats.waitlistCount} đơn
+                </strong>
               </div>
               <div className="card admin-summary-chip">
                 <span>Tổng giá trị</span>
@@ -739,6 +887,60 @@ export function AdminPage({
                 <strong style={{ color: 'var(--accent-green)' }}>
                   {formatCurrencyVND(bookingFilterStats.totalCollected)}
                 </strong>
+              </div>
+            </div>
+
+            <div
+              className="card admin-modal-section"
+              style={{
+                marginBottom: 14,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                background: 'rgba(245, 243, 216, 0.96)',
+              }}
+            >
+              <div style={{ fontSize: 13 }}>
+                <strong style={{ color: 'var(--palette-delft)' }}>
+                  Quản lý Danh sách chờ &amp; Xác nhận trước 2 ngày:
+                </strong>{' '}
+                Hiện có{' '}
+                <strong style={{ color: '#6d28d9' }}>
+                  {bookingFilterStats.waitlistCount} đơn danh sách chờ
+                </strong>{' '}
+                và{' '}
+                <strong style={{ color: '#b45309' }}>
+                  {bookingFilterStats.overdueCount} đơn sắp khởi hành (≤ 2 ngày) chưa
+                  xác nhận/thanh toán đủ
+                </strong>
+                .
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-xs"
+                  onClick={() =>
+                    setOrderStatusFilter(
+                      orderStatusFilter === 'danh_sach_cho'
+                        ? 'all'
+                        : 'danh_sach_cho',
+                    )
+                  }
+                >
+                  {orderStatusFilter === 'danh_sach_cho'
+                    ? 'Hiện tất cả đơn'
+                    : `Lọc Danh sách chờ (${bookingFilterStats.waitlistCount})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger-outline btn-xs"
+                  disabled={bookingFilterStats.overdueCount === 0}
+                  onClick={onProcessOverdueWaitlist}
+                >
+                  Xử lý mất cọc quá hạn (≤ 2 ngày) &amp; Chuyển DS chờ
+                </button>
               </div>
             </div>
 
@@ -832,11 +1034,17 @@ export function AdminPage({
               </button>
             </div>
 
-            <div className="admin-filter-row" style={{ gridTemplateColumns: 'minmax(0, 1fr) 170px 210px', marginBottom: 14 }}>
+            <div
+              className="admin-filter-row"
+              style={{
+                gridTemplateColumns: 'minmax(0, 1fr) 160px 185px 175px',
+                marginBottom: 14,
+              }}
+            >
               <input
                 type="text"
                 className="input-control"
-                placeholder="Tìm theo tên tour hoặc điểm đến..."
+                placeholder="Tìm theo tên tour, mã tour hoặc điểm đến..."
                 value={tourSearch}
                 onChange={(e) => setTourSearch(e.target.value)}
               />
@@ -861,12 +1069,26 @@ export function AdminPage({
                 onChange={(e) => setTourCityFilter(e.target.value)}
                 aria-label="Lọc theo danh mục điểm đến thành phố"
               >
-                <option value="all">Tất cả điểm đến / thành phố</option>
+                <option value="all">Tất cả điểm đến</option>
                 {cityDirectory.map((city) => (
                   <option key={city} value={city}>
                     {city}
                   </option>
                 ))}
+              </select>
+              <select
+                className="select-control"
+                value={tourPromoFilter}
+                onChange={(e) =>
+                  setTourPromoFilter(
+                    e.target.value as 'all' | 'promo_only' | 'regular_only',
+                  )
+                }
+                aria-label="Lọc theo trạng thái ưu đãi"
+              >
+                <option value="all">Tất cả trạng thái giá</option>
+                <option value="promo_only">Tour đang ưu đãi</option>
+                <option value="regular_only">Tour giá thường</option>
               </select>
             </div>
 
@@ -899,7 +1121,21 @@ export function AdminPage({
                             ) : (
                               <span className="admin-tour-mini-badge">SVG</span>
                             )}
-                            <span style={{ fontWeight: 600 }}>{tour.tenTour}</span>
+                            <div>
+                              <div style={{ fontWeight: 600 }}>{tour.tenTour}</div>
+                              {(tour.chuongTrinhUuDai ||
+                                (tour.giaGoc && tour.giaGoc > tour.gia)) && (
+                                <span
+                                  className="status-badge badge-red"
+                                  style={{ marginTop: 4, fontSize: 10.5 }}
+                                >
+                                  Ưu đãi
+                                  {tour.suatUuDai
+                                    ? ` · ${tour.suatUuDai} suất`
+                                    : ''}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </td>
                         <td>
@@ -912,7 +1148,19 @@ export function AdminPage({
                           {tour.ngayKhoiHanh} ({tour.soNgay} ngày)
                         </td>
                         <td style={{ color: 'var(--primary)', fontWeight: 600 }}>
-                          {formatCurrencyVND(tour.gia)}
+                          {tour.giaGoc && tour.giaGoc > tour.gia && (
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--text-muted)',
+                                textDecoration: 'line-through',
+                                fontWeight: 400,
+                              }}
+                            >
+                              {formatCurrencyVND(tour.giaGoc)}
+                            </div>
+                          )}
+                          <div>{formatCurrencyVND(tour.gia)}</div>
                         </td>
                         <td>
                           <div>
@@ -1108,10 +1356,18 @@ export function AdminPage({
                       <td>
                         <span
                           className={`status-badge ${
-                            user.role === 'admin' ? 'badge-indigo' : 'badge-teal'
+                            user.role === 'admin'
+                              ? 'badge-indigo'
+                              : user.role === 'cskh'
+                                ? 'badge-purple'
+                                : 'badge-teal'
                           }`}
                         >
-                          {user.role === 'admin' ? 'Admin' : 'Thành viên'}
+                          {user.role === 'admin'
+                            ? 'Admin'
+                            : user.role === 'cskh'
+                              ? 'CSKH'
+                              : 'Thành viên'}
                         </span>
                       </td>
                       <td>
@@ -1128,7 +1384,9 @@ export function AdminPage({
                           <button
                             type="button"
                             className="btn btn-outline btn-xs"
-                            disabled={user.id === currentUser.id}
+                            disabled={
+                              user.id === currentUser.id || user.role === 'cskh'
+                            }
                             onClick={() => onToggleUserRole(user.id)}
                           >
                             Đổi vai trò
@@ -1467,6 +1725,176 @@ export function AdminPage({
                     <option value="nhatrang">Biển Miền Trung</option>
                   </select>
                 </div>
+              </div>
+
+              {/* Mục riêng: Chỉnh sửa tour ưu đãi & khuyến mãi */}
+              <div className="admin-modal-section">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    marginBottom: 10,
+                  }}
+                >
+                  <div className="admin-modal-subtitle" style={{ margin: 0 }}>
+                    Chỉnh sửa tour ưu đãi &amp; khuyến mãi
+                  </div>
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      fontSize: 13,
+                      fontWeight: 600,
+                      color: 'var(--palette-delft)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={tourForm.isPromo}
+                      onChange={(e) =>
+                        setTourForm((f) => ({
+                          ...f,
+                          isPromo: e.target.checked,
+                          giaGoc:
+                            e.target.checked && f.giaGoc <= f.gia
+                              ? Math.round(f.gia * 1.15)
+                              : f.giaGoc,
+                        }))
+                      }
+                    />
+                    Áp dụng ưu đãi giảm giá cho tour này
+                  </label>
+                </div>
+
+                <div className="profile-grid" style={{ marginBottom: tourForm.isPromo ? 10 : 0 }}>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="tour-code">
+                      Mã tour
+                    </label>
+                    <input
+                      id="tour-code"
+                      type="text"
+                      className="input-control"
+                      placeholder="VD: THL-QN01"
+                      value={tourForm.maTour}
+                      onChange={(e) =>
+                        setTourForm((f) => ({ ...f, maTour: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label className="field-label" htmlFor="tour-departure-city">
+                      Điểm khởi hành
+                    </label>
+                    <input
+                      id="tour-departure-city"
+                      type="text"
+                      className="input-control"
+                      placeholder="VD: TP. Hồ Chí Minh / Hà Nội"
+                      value={tourForm.diemKhoiHanh}
+                      onChange={(e) =>
+                        setTourForm((f) => ({
+                          ...f,
+                          diemKhoiHanh: e.target.value,
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+
+                {tourForm.isPromo && (
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: 'rgba(254, 226, 226, 0.35)',
+                      border: '1px solid rgba(220, 38, 38, 0.25)',
+                    }}
+                  >
+                    <div className="profile-grid" style={{ marginBottom: 8 }}>
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="tour-promo-campaign">
+                          Chương trình khuyến mãi
+                        </label>
+                        <select
+                          id="tour-promo-campaign"
+                          className="select-control"
+                          value={tourForm.chuongTrinhUuDai}
+                          onChange={(e) =>
+                            setTourForm((f) => ({
+                              ...f,
+                              chuongTrinhUuDai: e.target.value,
+                            }))
+                          }
+                        >
+                          {PROMO_CAMPAIGNS.map((camp) => (
+                            <option key={camp.id} value={camp.id}>
+                              {camp.tag}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field-group">
+                        <label className="field-label" htmlFor="tour-promo-slots">
+                          Số suất ưu đãi còn lại
+                        </label>
+                        <input
+                          id="tour-promo-slots"
+                          type="number"
+                          min={1}
+                          className="input-control"
+                          value={tourForm.suatUuDai}
+                          onChange={(e) =>
+                            setTourForm((f) => ({
+                              ...f,
+                              suatUuDai: Number(e.target.value) || 1,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="field-group">
+                      <label className="field-label" htmlFor="tour-original-price">
+                        Giá gốc trước giảm (VND) — Giá đang bán:{' '}
+                        {formatCurrencyVND(Number(tourForm.gia) || 0)}
+                      </label>
+                      <input
+                        id="tour-original-price"
+                        type="number"
+                        min={0}
+                        step={50000}
+                        className="input-control"
+                        value={tourForm.giaGoc}
+                        onChange={(e) =>
+                          setTourForm((f) => ({
+                            ...f,
+                            giaGoc: Number(e.target.value) || 0,
+                          }))
+                        }
+                      />
+                      {tourForm.giaGoc > tourForm.gia ? (
+                        <div style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>
+                          Giảm {formatCurrencyVND(tourForm.giaGoc - tourForm.gia)} (-
+                          {Math.round(
+                            ((tourForm.giaGoc - tourForm.gia) / tourForm.giaGoc) *
+                              100,
+                          )}
+                          %)
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: 12, color: '#b45309' }}>
+                          Nhập giá gốc lớn hơn giá bán hiện tại để hiển thị mức giảm giá.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Phần cập nhật hình ảnh tour */}

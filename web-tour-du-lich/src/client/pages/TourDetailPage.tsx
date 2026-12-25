@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TourQuickViewModal } from '../../shared/components/TourQuickViewModal'
 import { TourThumbnail } from '../../shared/components/TourThumbnail'
 import type { Tour, UserProfile } from '../../shared/types/tour'
 import { formatCurrencyVND } from '../../shared/utils/format'
@@ -6,6 +7,7 @@ import { formatCurrencyVND } from '../../shared/utils/format'
 interface TourDetailPageProps {
   tour: Tour
   pendingSeats: number
+  waitlistSeats: number
   currentUser: UserProfile | null
   onBack: () => void
   onRequireLogin: () => void
@@ -18,12 +20,14 @@ interface TourDetailPageProps {
     email: string
     diaChi: string
     ghiChu: string
+    isWaitlist?: boolean
   }) => void
 }
 
 export function TourDetailPage({
   tour,
   pendingSeats,
+  waitlistSeats,
   currentUser,
   onBack,
   onRequireLogin,
@@ -39,6 +43,7 @@ export function TourDetailPage({
   const [diaChi, setDiaChi] = useState(currentUser?.diaChi ?? '')
   const [ghiChu, setGhiChu] = useState('')
   const [errorMsg, setErrorMsg] = useState('')
+  const [showQuickView, setShowQuickView] = useState(false)
 
   const safePassengers = Math.max(1, passengerCount)
   const totalAmount = tour.gia * safePassengers
@@ -65,13 +70,6 @@ export function TourDetailPage({
       return
     }
 
-    if (safePassengers > tour.soChoConLai) {
-      setErrorMsg(
-        `Số hành khách (${safePassengers}) vượt quá số chỗ còn lại (${tour.soChoConLai} chỗ). Hiện tour có ${pendingSeats} chỗ đang chờ xác nhận.`,
-      )
-      return
-    }
-
     onSubmitBooking({
       tourId: tour.id,
       ngayKhoiHanh: selectedDate,
@@ -81,6 +79,7 @@ export function TourDetailPage({
       email: email.trim(),
       diaChi: diaChi.trim(),
       ghiChu: ghiChu.trim(),
+      isWaitlist: isOverCapacity,
     })
   }
 
@@ -99,6 +98,12 @@ export function TourDetailPage({
               title={tour.tenTour}
               imageUrl={tour.anhBiaUrl}
               tagLabel={tour.diemDen}
+              topBadge={
+                tour.giaGoc && tour.giaGoc > tour.gia
+                  ? `Ưu đãi · Còn ${tour.suatUuDai ?? tour.soChoConLai} suất`
+                  : undefined
+              }
+              onQuickView={() => setShowQuickView(true)}
               large
             />
 
@@ -108,8 +113,9 @@ export function TourDetailPage({
               {tour.soChoConLai > 0
                 ? `Còn ${tour.soChoConLai} chỗ`
                 : 'Hết chỗ'}{' '}
-              · Đang chờ xác nhận: {pendingSeats} chỗ · Cập nhật gần nhất:{' '}
-              {tour.ngayCapNhatGanNhat}
+              · Đang chờ xác nhận: {pendingSeats} chỗ
+              {waitlistSeats > 0 ? ` · Danh sách chờ: ${waitlistSeats} chỗ` : ''} ·
+              Cập nhật gần nhất: {tour.ngayCapNhatGanNhat}
             </div>
             <p className="detail-desc">{tour.moTa}</p>
 
@@ -147,9 +153,9 @@ export function TourDetailPage({
             </section>
           </div>
 
-          {/* Cột phải: Form Đặt tour theo đúng mẫu trang 2 */}
+          {/* Cột phải: Form Đặt tour & Đăng ký danh sách chờ */}
           <aside className="card booking-card" aria-label="Biểu mẫu đặt tour">
-            <h2>Đặt tour</h2>
+            <h2>{isOverCapacity ? 'Đăng ký danh sách chờ' : 'Đặt tour'}</h2>
 
             <div className="booking-seat-status">
               <div>
@@ -163,8 +169,10 @@ export function TourDetailPage({
                 </strong>
               </div>
               <div>
-                <span>Tổng chỗ</span>
-                <strong>{tour.soChoToiDa} chỗ</strong>
+                <span>DS chờ</span>
+                <strong style={{ color: waitlistSeats > 0 ? '#6d28d9' : 'var(--primary)' }}>
+                  {waitlistSeats} chỗ
+                </strong>
               </div>
             </div>
 
@@ -206,11 +214,22 @@ export function TourDetailPage({
                   }}
                 />
                 {isOverCapacity && (
-                  <div className="client-inline-notice" style={{ marginTop: 4, marginBottom: 0 }}>
-                    Số khách ({safePassengers}) đang vượt quá số chỗ còn lại (
-                    {tour.soChoConLai} chỗ). Hiện có{' '}
-                    <strong>{pendingSeats} chỗ</strong> đang ở trạng thái chờ
-                    xác nhận.
+                  <div
+                    className="client-inline-notice"
+                    style={{
+                      marginTop: 6,
+                      marginBottom: 0,
+                      background: '#ede9fe',
+                      borderColor: '#c4b5fd',
+                      color: '#4c1d95',
+                    }}
+                  >
+                    Tour hiện chỉ còn <strong>{tour.soChoConLai} chỗ trống</strong>{' '}
+                    (không đủ cho {safePassengers} khách). Bạn vẫn có thể{' '}
+                    <strong>đăng ký vào Danh sách chờ</strong> cho ngày{' '}
+                    <strong>{selectedDate || tour.ngayKhoiHanh}</strong>. Khi có khách
+                    hủy hoặc quá hạn xác nhận trước 2 ngày (mất cọc), hệ thống sẽ tự
+                    động chuyển chỗ cho bạn!
                   </div>
                 )}
               </div>
@@ -310,13 +329,19 @@ export function TourDetailPage({
                 </span>
               </div>
 
+              <div className="client-inline-notice" style={{ margin: 0, fontSize: 12 }}>
+                Lưu ý: Khách đặt tour cần <strong>đặt cọc trước</strong> và{' '}
+                <strong>xác nhận đi tour + thanh toán đủ trước ngày khởi hành 2 ngày</strong>.
+                Nếu quá hạn không xác nhận &amp; thanh toán, đơn sẽ bị mất cọc và tự động
+                chuyển suất cho khách trong danh sách chờ.
+              </div>
+
               <div className="booking-actions">
                 <button
                   type="submit"
                   className="btn btn-primary btn-full"
-                  disabled={tour.soChoConLai <= 0}
                 >
-                  {tour.soChoConLai > 0 ? 'Gửi đơn đặt tour' : 'Tour đã hết chỗ'}
+                  {isOverCapacity ? 'Đăng ký danh sách chờ' : 'Gửi đơn đặt tour'}
                 </button>
                 <button
                   type="button"
@@ -330,6 +355,13 @@ export function TourDetailPage({
           </aside>
         </div>
       </div>
+
+      {showQuickView && (
+        <TourQuickViewModal
+          tour={tour}
+          onClose={() => setShowQuickView(false)}
+        />
+      )}
     </main>
   )
 }

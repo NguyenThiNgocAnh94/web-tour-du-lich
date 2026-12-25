@@ -16,7 +16,6 @@ interface ClientLoginPageProps {
     diaChi: string
     password: string
   }) => Promise<string | null> | string | null
-  onQuickCustomerDemoLogin: () => void
 }
 
 export function ClientLoginPage({
@@ -24,7 +23,6 @@ export function ClientLoginPage({
   onSwitchPath,
   onLoginSubmit,
   onRegisterSubmit,
-  onQuickCustomerDemoLogin,
 }: ClientLoginPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -87,14 +85,6 @@ export function ClientLoginPage({
       <div className="container">
         <div className="card client-auth-card">
           <div className="client-auth-header">
-            <span className="status-badge badge-blue">
-              Đăng nhập hệ thống ·{' '}
-              {mode === 'login'
-                ? '/login'
-                : mode === 'register'
-                  ? '/register'
-                  : '/forgot-password'}
-            </span>
             <h1>
               {mode === 'login' && 'Đăng nhập tài khoản'}
               {mode === 'register' && 'Đăng ký thành viên'}
@@ -259,33 +249,6 @@ export function ClientLoginPage({
               {mode === 'forgot' && 'Gửi liên kết khôi phục'}
             </button>
           </form>
-
-          {mode === 'login' && (
-            <div
-              style={{
-                marginTop: 14,
-                paddingTop: 14,
-                borderTop: '1px solid var(--border-light)',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--text-muted)',
-                  marginBottom: 8,
-                }}
-              >
-                Truy cập nhanh tài khoản Khách hàng mẫu:
-              </div>
-              <button
-                type="button"
-                className="btn btn-outline btn-xs btn-full"
-                onClick={onQuickCustomerDemoLogin}
-              >
-                Đăng nhập Khách thành viên mẫu (minhanh@example.com)
-              </button>
-            </div>
-          )}
 
           <div
             style={{

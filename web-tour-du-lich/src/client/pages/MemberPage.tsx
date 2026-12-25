@@ -1,5 +1,10 @@
 import { useState } from 'react'
 import {
+  getDaysUntilDeparture,
+  getWaitlistPosition,
+  isOrderPendingConfirmationOrPayment,
+} from '../../shared/lib/waitlistEngine'
+import {
   ORDER_STATUS_META,
   type BookingOrder,
   type UserProfile,
@@ -23,6 +28,10 @@ interface MemberPageProps {
   }) => void
   onChangePassword: () => void
   onCancelOrder: (orderId: string) => void
+  onConfirmAndPayOrder: (
+    orderId: string,
+    action: 'confirm_only' | 'deposit' | 'confirm_and_pay_full',
+  ) => void
   onLogout: () => void
 }
 
@@ -33,11 +42,14 @@ export function MemberPage({
   onUpdateProfile,
   onChangePassword,
   onCancelOrder,
+  onConfirmAndPayOrder,
   onLogout,
 }: MemberPageProps) {
   const [activeSection, setActiveSection] =
     useState<MemberSectionKey>(initialSection)
-  const [orderTab, setOrderTab] = useState<'history' | 'completed'>('history')
+  const [orderTab, setOrderTab] = useState<'history' | 'waitlist' | 'completed'>(
+    'history',
+  )
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null)
 
   // State cập nhật hồ sơ
@@ -52,10 +64,13 @@ export function MemberPage({
   const [pwdError, setPwdError] = useState('')
 
   const myOrders = orders.filter((o) => o.userId === currentUser.id)
+  const myWaitlistOrders = myOrders.filter((o) => o.trangThai === 'danh_sach_cho')
   const visibleOrders =
     orderTab === 'completed'
       ? myOrders.filter((o) => o.trangThai === 'da_di_tour')
-      : myOrders
+      : orderTab === 'waitlist'
+        ? myWaitlistOrders
+        : myOrders.filter((o) => o.trangThai !== 'danh_sach_cho')
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault()
@@ -145,6 +160,15 @@ export function MemberPage({
                   <button
                     type="button"
                     className={`btn btn-sm ${
+                      orderTab === 'waitlist' ? 'btn-primary' : 'btn-outline'
+                    }`}
+                    onClick={() => setOrderTab('waitlist')}
+                  >
+                    Danh sách chờ ({myWaitlistOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${
                       orderTab === 'completed' ? 'btn-primary' : 'btn-outline'
                     }`}
                     onClick={() => setOrderTab('completed')}
@@ -154,28 +178,49 @@ export function MemberPage({
                 </div>
 
                 <div className="status-legend">
-                  Theo dõi trạng thái: Chờ xác nhận → Đã xác nhận → Đã đặt cọc →
-                  Đã thanh toán → Đã đi tour
+                  Quy định: Đặt cọc trước và xác nhận đi tour + thanh toán đủ trước
+                  ngày khởi hành 2 ngày. Quá hạn sẽ mất cọc và tự động chuyển chỗ cho
+                  Danh sách chờ.
                 </div>
 
                 {visibleOrders.length === 0 ? (
                   <div className="card empty-state-box">
                     {orderTab === 'completed'
                       ? 'Bạn chưa có tour nào đã hoàn thành.'
-                      : 'Bạn chưa có đơn đặt tour nào.'}
+                      : orderTab === 'waitlist'
+                        ? 'Bạn chưa có đăng ký nào trong danh sách chờ.'
+                        : 'Bạn chưa có đơn đặt tour nào.'}
                   </div>
                 ) : (
                   <div className="orders-list">
                     {visibleOrders.map((order) => {
                       const statusMeta = ORDER_STATUS_META[order.trangThai]
+                      const isWaitlist = order.trangThai === 'danh_sach_cho'
+                      const waitlistPos = isWaitlist
+                        ? getWaitlistPosition(orders, order)
+                        : 0
                       const canCancel =
+                        isWaitlist ||
                         order.trangThai === 'cho_xac_nhan' ||
                         order.trangThai === 'da_xac_nhan'
                       const daThu = order.thanhToanList.reduce(
                         (sum, item) => sum + item.soTien,
                         0,
                       )
-                      const isExpanded = expandedOrderId === order.id
+                      const conLai = Math.max(0, order.tongTien - daThu)
+                      const needsConfirmOrPay =
+                        isOrderPendingConfirmationOrPayment(order)
+                      const daysUntil = getDaysUntilDeparture(order.ngayKhoiHanh)
+                      const canDeposit =
+                        order.trangThai === 'cho_xac_nhan' ||
+                        order.trangThai === 'da_xac_nhan'
+                      const canConfirmAndPay =
+                        order.trangThai === 'cho_xac_nhan' ||
+                        order.trangThai === 'da_xac_nhan' ||
+                        order.trangThai === 'da_dat_coc' ||
+                        (order.trangThai === 'da_thanh_toan' && !order.xacNhanDiTour)
+                      const isExpanded =
+                        expandedOrderId === order.id || needsConfirmOrPay
 
                       return (
                         <div key={order.id} className="card">
@@ -192,24 +237,37 @@ export function MemberPage({
                             </div>
                             <div className="order-tour-name">
                               {order.tenTour}
+                              {isWaitlist && waitlistPos > 0 && (
+                                <div style={{ fontSize: 12, color: '#6d28d9', fontWeight: 600 }}>
+                                  Thứ tự chờ: #{waitlistPos} · Khởi hành {order.ngayKhoiHanh}
+                                </div>
+                              )}
                             </div>
                             <div className="order-date">{order.ngayDat}</div>
                             <div className="order-price-meta">
                               {order.soKhach} khách ·{' '}
                               {formatCurrencyVND(order.tongTien)}
                             </div>
-                            <div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               <span
                                 className={`status-badge ${statusMeta.badgeClass}`}
                               >
                                 {statusMeta.label}
                               </span>
+                              {order.xacNhanDiTour &&
+                                order.trangThai !== 'da_huy' &&
+                                order.trangThai !== 'mat_coc' && (
+                                  <span style={{ fontSize: 11, color: '#15803d', fontWeight: 600 }}>
+                                    ✓ Đã xác nhận đi tour
+                                  </span>
+                                )}
                             </div>
                             <div
                               style={{
                                 display: 'flex',
                                 justifyContent: 'flex-end',
                                 gap: 8,
+                                flexWrap: 'wrap',
                               }}
                             >
                               {canCancel ? (
@@ -218,7 +276,7 @@ export function MemberPage({
                                   className="btn btn-outline btn-sm"
                                   onClick={() => onCancelOrder(order.id)}
                                 >
-                                  Hủy đặt tour
+                                  {isWaitlist ? 'Hủy đăng ký chờ' : 'Hủy đặt tour'}
                                 </button>
                               ) : (
                                 <button
@@ -235,6 +293,57 @@ export function MemberPage({
                               )}
                             </div>
                           </div>
+
+                          {needsConfirmOrPay && (
+                            <div
+                              style={{
+                                padding: '12px 20px',
+                                borderTop: '1px solid #fcd34d',
+                                background: '#fef3c7',
+                                color: '#92400e',
+                                fontSize: 13,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 12,
+                                flexWrap: 'wrap',
+                              }}
+                            >
+                              <div>
+                                <strong>
+                                  Cảnh báo xác nhận trước khởi hành (
+                                  {daysUntil !== null && daysUntil >= 0
+                                    ? `còn ${daysUntil} ngày`
+                                    : 'đã sát/quá ngày khởi hành'}
+                                  ):
+                                </strong>{' '}
+                                Vui lòng xác nhận sẽ đi và thanh toán đủ{' '}
+                                <strong>{formatCurrencyVND(conLai)}</strong>, nếu
+                                không sẽ bị <strong>mất cọc</strong> và chuyển chỗ
+                                cho danh sách chờ.
+                              </div>
+                              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                {canConfirmAndPay && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-xs"
+                                    onClick={() =>
+                                      onConfirmAndPayOrder(
+                                        order.id,
+                                        conLai > 0
+                                          ? 'confirm_and_pay_full'
+                                          : 'confirm_only',
+                                      )
+                                    }
+                                  >
+                                    {conLai > 0
+                                      ? 'Xác nhận đi & Thanh toán đủ'
+                                      : 'Xác nhận sẽ đi tour'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
 
                           {isExpanded && (
                             <div
@@ -269,13 +378,11 @@ export function MemberPage({
                                 </span>
                                 <span>
                                   <strong>Còn lại:</strong>{' '}
-                                  {formatCurrencyVND(
-                                    Math.max(0, order.tongTien - daThu),
-                                  )}
+                                  {formatCurrencyVND(conLai)}
                                 </span>
                               </div>
                               {order.thanhToanList.length > 0 ? (
-                                <div>
+                                <div style={{ marginBottom: 10 }}>
                                   <strong>Lịch sử thanh toán:</strong>{' '}
                                   {order.thanhToanList
                                     .map(
@@ -285,7 +392,60 @@ export function MemberPage({
                                     .join(' · ')}
                                 </div>
                               ) : (
-                                <div>Chưa ghi nhận khoản thanh toán nào.</div>
+                                <div style={{ marginBottom: 10 }}>
+                                  {isWaitlist
+                                    ? 'Đơn đang nằm trong Danh sách chờ (chưa giữ chỗ chính thức và chưa thu tiền).'
+                                    : 'Chưa ghi nhận khoản thanh toán nào.'}
+                                </div>
+                              )}
+
+                              {!isWaitlist &&
+                                order.trangThai !== 'da_huy' &&
+                                order.trangThai !== 'mat_coc' &&
+                                order.trangThai !== 'da_di_tour' && (
+                                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                    {canDeposit && daThu === 0 && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-outline btn-xs"
+                                        onClick={() =>
+                                          onConfirmAndPayOrder(order.id, 'deposit')
+                                        }
+                                      >
+                                        Đặt cọc trước 30% (
+                                        {formatCurrencyVND(
+                                          Math.round(order.tongTien * 0.3),
+                                        )}
+                                        )
+                                      </button>
+                                    )}
+                                    {canConfirmAndPay && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-primary btn-xs"
+                                        onClick={() =>
+                                          onConfirmAndPayOrder(
+                                            order.id,
+                                            conLai > 0
+                                              ? 'confirm_and_pay_full'
+                                              : 'confirm_only',
+                                          )
+                                        }
+                                      >
+                                        {conLai > 0
+                                          ? 'Xác nhận sẽ đi & Thanh toán đủ'
+                                          : 'Xác nhận sẽ đi tour'}
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+
+                              {order.trangThai === 'mat_coc' && (
+                                <div style={{ color: '#b91c1c', fontWeight: 600 }}>
+                                  Đơn đã bị mất cọc do không xác nhận và thanh toán
+                                  đủ trước ngày khởi hành 2 ngày; chỗ trống đã được
+                                  chuyển cho danh sách chờ.
+                                </div>
                               )}
                             </div>
                           )}

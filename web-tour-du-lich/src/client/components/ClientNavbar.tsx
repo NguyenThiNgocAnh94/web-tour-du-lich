@@ -36,7 +36,7 @@ export function ClientNavbar({
           >
             <img
               src={thalassaLogoWhite}
-              alt="THALASSA."
+              alt="THALASSA"
               className="brand-logo-img"
             />
           </button>
@@ -56,7 +56,7 @@ export function ClientNavbar({
             >
               Xem tour
             </button>
-            {currentUser?.role !== 'admin' && (
+            {currentUser?.role !== 'admin' && currentUser?.role !== 'cskh' && (
               <button
                 type="button"
                 className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
@@ -94,7 +94,11 @@ export function ClientNavbar({
                 style={{ cursor: 'pointer' }}
                 onClick={() =>
                   handleNav(
-                    currentUser.role === 'admin' ? '/admin/reports' : '/member',
+                    currentUser.role === 'admin'
+                      ? '/admin/reports'
+                      : currentUser.role === 'cskh'
+                        ? '/cskh/vehicles'
+                        : '/member',
                   )
                 }
               >
@@ -103,18 +107,13 @@ export function ClientNavbar({
                 </span>
                 <span>{currentUser.hoTen}</span>
                 <span className="user-role-tag">
-                  {currentUser.role === 'admin' ? 'Admin' : 'Khách hàng'}
+                  {currentUser.role === 'admin'
+                    ? 'Admin'
+                    : currentUser.role === 'cskh'
+                      ? 'CSKH'
+                      : 'Khách hàng'}
                 </span>
               </button>
-              {currentUser.role === 'admin' && (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => handleNav('/admin/reports')}
-                >
-                  Cổng Quản trị
-                </button>
-              )}
               <button
                 type="button"
                 className="btn btn-ghost-border btn-sm"
@@ -162,21 +161,13 @@ export function ClientNavbar({
           >
             Xem tour
           </button>
-          {currentUser?.role !== 'admin' ? (
+          {currentUser?.role !== 'admin' && currentUser?.role !== 'cskh' && (
             <button
               type="button"
               className={`nav-link ${activeNav === 'my-orders' ? 'active' : ''}`}
               onClick={() => handleNav('/member')}
             >
               Đơn của tôi
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="nav-link"
-              onClick={() => handleNav('/admin/reports')}
-            >
-              Cổng Quản trị
             </button>
           )}
         </div>

@@ -6,6 +6,15 @@ export type AdminRoutePage =
   | 'customers'
   | 'profile'
 
+export type CskhRoutePage =
+  | 'forbidden'
+  | 'vehicles'
+  | 'hotels'
+  | 'tickets'
+  | 'bookings'
+  | 'inbox'
+  | 'profile'
+
 export type ClientRoutePage =
   | 'home'
   | 'tours'
@@ -28,6 +37,10 @@ export type AppRoute =
   | {
       area: 'admin'
       page: AdminRoutePage
+    }
+  | {
+      area: 'cskh'
+      page: CskhRoutePage
     }
 
 export function parsePathname(pathname: string): AppRoute {
@@ -54,6 +67,32 @@ export function parsePathname(pathname: string): AppRoute {
       return { area: 'admin', page: 'profile' }
     }
     return { area: 'admin', page: 'reports' }
+  }
+
+  // Phân hệ Chăm sóc khách hàng: toàn bộ route bắt đầu bằng /cskh/*
+  if (clean === '/cskh' || clean.startsWith('/cskh/')) {
+    if (clean === '/cskh/login') {
+      return { area: 'client', page: 'login' }
+    }
+    if (clean === '/cskh/403') {
+      return { area: 'cskh', page: 'forbidden' }
+    }
+    if (clean === '/cskh/hotels') {
+      return { area: 'cskh', page: 'hotels' }
+    }
+    if (clean === '/cskh/tickets') {
+      return { area: 'cskh', page: 'tickets' }
+    }
+    if (clean === '/cskh/bookings') {
+      return { area: 'cskh', page: 'bookings' }
+    }
+    if (clean === '/cskh/inbox') {
+      return { area: 'cskh', page: 'inbox' }
+    }
+    if (clean === '/cskh/profile') {
+      return { area: 'cskh', page: 'profile' }
+    }
+    return { area: 'cskh', page: 'vehicles' }
   }
 
   // Phân hệ Khách hàng

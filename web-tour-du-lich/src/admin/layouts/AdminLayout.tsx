@@ -41,10 +41,9 @@ export function AdminLayout({
         <div className="admin-brand">
           <img
             src={thalassaLogoWhite}
-            alt="THALASSA."
+            alt="THALASSA"
             className="brand-logo-img"
           />
-          <span>Cổng Quản trị · /admin</span>
         </div>
 
         <div className="admin-operator-pill">

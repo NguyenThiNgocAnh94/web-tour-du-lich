@@ -6,6 +6,7 @@ interface ClientAuthGuardProps {
   onGoLogin: () => void
   onGoHome: () => void
   onGoAdmin: () => void
+  onGoCskh: () => void
   children: ReactNode
 }
 
@@ -14,6 +15,7 @@ export function ClientAuthGuard({
   onGoLogin,
   onGoHome,
   onGoAdmin,
+  onGoCskh,
   children,
 }: ClientAuthGuardProps) {
   if (!currentUser) {
@@ -52,26 +54,31 @@ export function ClientAuthGuard({
     )
   }
 
-  if (currentUser.role === 'admin') {
+  if (currentUser.role === 'admin' || currentUser.role === 'cskh') {
+    const isCskh = currentUser.role === 'cskh'
     return (
       <main className="page-main">
         <div className="container">
           <div className="card client-guard-card">
             <span className="status-badge badge-indigo">Tách biệt phân hệ</span>
             <h1 className="page-title" style={{ marginTop: 12, marginBottom: 8 }}>
-              Tài khoản Quản trị viên
+              {isCskh ? 'Tài khoản Chăm sóc khách hàng' : 'Tài khoản Quản trị viên'}
             </h1>
             <p style={{ color: 'var(--text-secondary)', marginBottom: 20 }}>
               Trang <code>/member</code> chỉ dành cho Khách hàng thành viên. Bạn
-              có thể thao tác trong Cổng Quản trị hoặc quay lại xem tour.
+              có thể quay lại{' '}
+              {isCskh ? 'trang Chăm sóc khách hàng' : 'trang quản lý Admin'} hoặc
+              về xem tour.
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={onGoAdmin}
+                onClick={isCskh ? onGoCskh : onGoAdmin}
               >
-                Mở Cổng Quản trị (/admin)
+                {isCskh
+                  ? 'Trang Chăm sóc khách hàng (/cskh)'
+                  : 'Trang quản lý Admin (/admin)'}
               </button>
               <button
                 type="button"

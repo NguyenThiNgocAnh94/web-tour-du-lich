@@ -6,7 +6,7 @@ interface TokenPayload {
   sub: string
   email: string
   hoTen: string
-  role: 'member' | 'admin'
+  role: 'member' | 'cskh' | 'admin'
   exp: number
 }
 
@@ -16,7 +16,7 @@ interface ServerUserRecord {
   email: string
   soDienThoai: string
   diaChi: string
-  role: 'member' | 'admin'
+  role: 'member' | 'cskh' | 'admin'
   biKhoa: boolean
   ngayTao: string
 }
@@ -27,6 +27,9 @@ const SERVER_SIGNING_SECRET =
 // Danh sách mật khẩu lưu riêng phía server (không trả về client)
 const SERVER_ADMIN_CREDENTIALS = new Map<string, string>([
   ['admin@gmail.com', '12345@'],
+])
+const SERVER_CSKH_CREDENTIALS = new Map<string, string>([
+  ['cskh@gmail.com', '12345@'],
 ])
 const SERVER_MEMBER_PASSWORDS = new Map<string, string>()
 
@@ -63,13 +66,23 @@ const SERVER_USERS: ServerUserRecord[] = [
   },
   {
     id: 'user-admin-1',
-    hoTen: 'Phạm Hoàng Nam',
+    hoTen: 'Nguyễn Thị Ngọc Ánh',
     email: 'admin@gmail.com',
     soDienThoai: '0909000111',
     diaChi: '01 Tràng Tiền, Hoàn Kiếm, Hà Nội',
     role: 'admin',
     biKhoa: false,
     ngayTao: '01/09/2026',
+  },
+  {
+    id: 'user-cskh-1',
+    hoTen: 'Nguyễn Bảo Trâm',
+    email: 'cskh@gmail.com',
+    soDienThoai: '0908111222',
+    diaChi: '190 Pasteur, Quận 3, TP. Hồ Chí Minh',
+    role: 'cskh',
+    biKhoa: false,
+    ngayTao: '05/09/2026',
   },
 ]
 
@@ -217,6 +230,15 @@ export function createAdminApiMiddleware(): Connect.NextHandleFunction {
             sendJson(res, 401, {
               error: 'Unauthorized',
               message: 'Mật khẩu quản trị không chính xác.',
+            })
+            return
+          }
+        } else if (matched.role === 'cskh') {
+          const expectedPwd = SERVER_CSKH_CREDENTIALS.get(email) ?? '12345@'
+          if (password !== expectedPwd) {
+            sendJson(res, 401, {
+              error: 'Unauthorized',
+              message: 'Mật khẩu Chăm sóc khách hàng không chính xác.',
             })
             return
           }
@@ -392,10 +414,32 @@ export function createAdminApiMiddleware(): Connect.NextHandleFunction {
         const fromStatus = String(body.fromStatus ?? '')
         const nextStatus = String(body.nextStatus ?? '')
 
-        if (fromStatus === 'da_di_tour' || fromStatus === 'da_huy') {
+        if (fromStatus === 'da_di_tour' || fromStatus === 'da_huy' || fromStatus === 'mat_coc') {
           sendJson(res, 400, {
             message: 'Đơn đã ở trạng thái cuối, không thể chuyển tiếp.',
           })
+          return
+        }
+
+        if (nextStatus === 'mat_coc') {
+          if (fromStatus === 'danh_sach_cho') {
+            sendJson(res, 400, {
+              message: 'Đơn ở danh sách chờ chưa đặt cọc nên không áp dụng mất cọc.',
+            })
+            return
+          }
+          sendJson(res, 200, { ok: true, actor: payload.hoTen })
+          return
+        }
+
+        if (fromStatus === 'danh_sach_cho') {
+          if (nextStatus !== 'cho_xac_nhan' && nextStatus !== 'da_huy') {
+            sendJson(res, 400, {
+              message: 'Đơn danh sách chờ chỉ được chuyển sang Chờ xác nhận hoặc Đã hủy.',
+            })
+            return
+          }
+          sendJson(res, 200, { ok: true, actor: payload.hoTen })
           return
         }
 

@@ -6,6 +6,8 @@ interface TourThumbnailProps {
   title: string
   imageUrl?: string
   tagLabel?: string
+  topBadge?: string
+  onQuickView?: () => void
   large?: boolean
 }
 
@@ -68,6 +70,8 @@ export function TourThumbnail({
   title,
   imageUrl,
   tagLabel,
+  topBadge,
+  onQuickView,
   large = false,
 }: TourThumbnailProps) {
   const p = THEME_PALETTES[theme]
@@ -114,7 +118,20 @@ export function TourThumbnail({
           />
         </svg>
       )}
+      {topBadge && <span className="tour-thumb-hot-badge">{topBadge}</span>}
       <span className="tour-thumb-tag">{tagLabel ?? p.label}</span>
+      {onQuickView && (
+        <button
+          type="button"
+          className="tour-quick-view-btn"
+          onClick={(e) => {
+            e.stopPropagation()
+            onQuickView()
+          }}
+        >
+          <span aria-hidden="true">◎</span> Xem nhanh
+        </button>
+      )}
     </div>
   )
 }

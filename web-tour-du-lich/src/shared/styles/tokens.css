@@ -300,6 +300,12 @@ a {
   color: #b91c1c;
 }
 
+.badge-purple {
+  background: #ede9fe;
+  color: #6d28d9;
+  border: 1px solid #ddd6fe;
+}
+
 .status-legend {
   font-size: 13px;
   color: var(--text-secondary);
@@ -452,7 +458,7 @@ a {
 
 .route-tab-menu {
   margin-top: 6px;
-  min-width: 168px;
+  min-width: 224px;
   background: rgba(245, 243, 216, 0.98);
   backdrop-filter: blur(10px);
   border: 1px solid var(--palette-carolina);

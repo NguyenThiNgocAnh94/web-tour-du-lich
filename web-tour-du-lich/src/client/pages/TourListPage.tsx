@@ -1,7 +1,10 @@
-import { useMemo, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useState } from 'react'
+import thalassaLogoNavy from '../../assets/thalassa-logo-navy.png'
+import { TourQuickViewModal } from '../../shared/components/TourQuickViewModal'
 import { TourThumbnail } from '../../shared/components/TourThumbnail'
 import {
   DESTINATION_CITY_DIRECTORY,
+  PROMO_CAMPAIGNS,
   inferTourRegion,
 } from '../../shared/data/mockData'
 import {
@@ -26,8 +29,6 @@ interface TourListPageProps {
 type DurationFilterKey = 'all' | 'short_1_2' | 'mid_3' | 'long_4_plus'
 type SeatFilterKey = 'all' | 'available' | 'low_seats' | 'has_pending'
 type SortOptionKey = 'default' | 'price_asc' | 'price_desc' | 'date_asc' | 'updated_desc'
-
-const PAGE_SIZE = 3
 
 export function TourListPage({
   tours,
@@ -74,7 +75,40 @@ export function TourListPage({
     sortBy: 'default',
   })
 
-  const [currentPage, setCurrentPage] = useState(1)
+  const [quickViewTour, setQuickViewTour] = useState<Tour | null>(null)
+  const [expandedAll, setExpandedAll] = useState(false)
+  const [bannerStep, setBannerStep] = useState(0)
+  const [enableBannerTransition, setEnableBannerTransition] = useState(true)
+  const [activePromoId, setActivePromoId] = useState<string>(
+    PROMO_CAMPAIGNS[0].id,
+  )
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!enableBannerTransition) {
+      const raf = window.requestAnimationFrame(() => {
+        setEnableBannerTransition(true)
+      })
+      return () => window.cancelAnimationFrame(raf)
+    }
+  }, [enableBannerTransition])
+
+  useEffect(() => {
+    const autoTimer = window.setTimeout(() => {
+      setEnableBannerTransition(true)
+      setBannerStep((prev) =>
+        prev >= PROMO_CAMPAIGNS.length ? 1 : prev + 1,
+      )
+    }, 3500)
+    return () => window.clearTimeout(autoTimer)
+  }, [bannerStep])
 
   const activeTours = useMemo(
     () => tours.filter((t) => !t.daXoaMem),
@@ -85,6 +119,16 @@ export function TourListPage({
     const map: Record<string, number> = {}
     for (const ord of orders) {
       if (ord.trangThai === 'cho_xac_nhan') {
+        map[ord.tourId] = (map[ord.tourId] ?? 0) + ord.soKhach
+      }
+    }
+    return map
+  }, [orders])
+
+  const waitlistSeatsByTour = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const ord of orders) {
+      if (ord.trangThai === 'danh_sach_cho') {
         map[ord.tourId] = (map[ord.tourId] ?? 0) + ord.soKhach
       }
     }
@@ -120,17 +164,6 @@ export function TourListPage({
     )
     return unique.sort((a, b) => a.localeCompare(b, 'vi'))
   }, [activeTours, regionInput])
-
-  const cityDirectoryItems = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const t of activeTours) {
-      counts.set(t.diemDen, (counts.get(t.diemDen) ?? 0) + 1)
-    }
-    return destinations.map((city) => ({
-      city,
-      count: counts.get(city) ?? 0,
-    }))
-  }, [activeTours, destinations])
 
   const filteredTours = useMemo(() => {
     const kw = appliedFilters.keyword.trim().toLowerCase()
@@ -248,14 +281,75 @@ export function TourListPage({
   }, [activeTours, appliedFilters, pendingSeatsByTour])
 
   const isShowingAllTours = viewMode === 'all-tours'
-  const totalPages = Math.max(1, Math.ceil(filteredTours.length / PAGE_SIZE))
-  const safePage = Math.min(currentPage, totalPages)
+  const showAllTours = isShowingAllTours || expandedAll
 
-  const visibleTours = useMemo(() => {
-    if (isShowingAllTours) return filteredTours
-    const start = (safePage - 1) * PAGE_SIZE
-    return filteredTours.slice(start, start + PAGE_SIZE)
-  }, [filteredTours, isShowingAllTours, safePage])
+  const activeCampaign = useMemo(
+    () =>
+      PROMO_CAMPAIGNS.find((c) => c.id === activePromoId) ?? PROMO_CAMPAIGNS[0],
+    [activePromoId],
+  )
+
+  const promoToursForCampaign = useMemo(
+    () =>
+      activeTours.filter(
+        (t) =>
+          t.chuongTrinhUuDai === activeCampaign.id &&
+          t.giaGoc &&
+          t.giaGoc > t.gia,
+      ),
+    [activeTours, activeCampaign.id],
+  )
+
+  const remainingPromoSec = Math.max(
+    0,
+    activeCampaign.countdownSeconds - elapsedSeconds,
+  )
+  const countdownParts = {
+    days: String(Math.floor(remainingPromoSec / 86400)).padStart(2, '0'),
+    hours: String(Math.floor((remainingPromoSec % 86400) / 3600)).padStart(2, '0'),
+    minutes: String(Math.floor((remainingPromoSec % 3600) / 60)).padStart(2, '0'),
+    seconds: String(remainingPromoSec % 60).padStart(2, '0'),
+  }
+
+  const bannerSlides = useMemo(
+    () => [...PROMO_CAMPAIGNS, PROMO_CAMPAIGNS[0]],
+    [],
+  )
+  const activeBannerDot = bannerStep % PROMO_CAMPAIGNS.length
+
+  const handleFeaturedTagClick = (tag: {
+    keyword?: string
+    region?: 'all' | TourRegion
+    destination?: string
+  }) => {
+    const nextRegion = tag.region ?? 'all'
+    const nextDest = tag.destination ?? 'all'
+    const nextKw = tag.keyword ?? ''
+    setKeywordInput(nextKw)
+    setRegionInput(nextRegion)
+    setDestinationInput(nextDest)
+    setAppliedFilters((prev) => ({
+      ...prev,
+      keyword: nextKw,
+      region: nextRegion,
+      destination: nextDest,
+    }))
+    document
+      .getElementById('tour-list-section')
+      ?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  const handleSelectCampaignFromBanner = (campaignId: string) => {
+    setActivePromoId(campaignId)
+    document
+      .getElementById('promo-section')
+      ?.scrollIntoView({ behavior: 'smooth' })
+  }
+
+  const INITIAL_VISIBLE_COUNT = 9
+  const visibleTours = showAllTours
+    ? filteredTours
+    : filteredTours.slice(0, INITIAL_VISIBLE_COUNT)
 
   const handleApplyFilter = (e: React.FormEvent) => {
     e.preventDefault()
@@ -271,7 +365,6 @@ export function TourListPage({
       seatStatus: seatStatusInput,
       sortBy: sortByInput,
     })
-    setCurrentPage(1)
   }
 
   const handleReset = () => {
@@ -297,7 +390,6 @@ export function TourListPage({
       seatStatus: 'all',
       sortBy: 'default',
     })
-    setCurrentPage(1)
   }
 
   const handleQuickRegionSelect = (region: 'all' | TourRegion) => {
@@ -308,16 +400,6 @@ export function TourListPage({
       region,
       destination: 'all',
     }))
-    setCurrentPage(1)
-  }
-
-  const handleQuickCitySelect = (city: string) => {
-    setDestinationInput(city)
-    setAppliedFilters((prev) => ({
-      ...prev,
-      destination: city,
-    }))
-    setCurrentPage(1)
   }
 
   const handleQuickPriceSelect = (segment: PriceSegmentKey) => {
@@ -330,7 +412,6 @@ export function TourListPage({
       minPrice: '',
       maxPrice: '',
     }))
-    setCurrentPage(1)
   }
 
   const hasActiveFilters = Boolean(
@@ -355,19 +436,6 @@ export function TourListPage({
               ? `Tất cả tour đang mở (${activeTours.length})`
               : 'Tìm tour du lịch'}
           </h1>
-          {onSwitchViewMode && (
-            <button
-              type="button"
-              className="btn btn-outline btn-sm"
-              onClick={() =>
-                onSwitchViewMode(isShowingAllTours ? 'home' : 'all-tours')
-              }
-            >
-              {isShowingAllTours
-                ? 'Xem dạng phân trang (3/trang)'
-                : `Xem tất cả tour đang mở (${activeTours.length})`}
-            </button>
-          )}
         </div>
 
         {/* Thanh tìm kiếm & lọc mở rộng */}
@@ -538,7 +606,6 @@ export function TourListPage({
                       const val = e.target.value
                       setMinPriceInput(val)
                       setAppliedFilters((prev) => ({ ...prev, minPrice: val }))
-                      setCurrentPage(1)
                     }}
                   />
                 </div>
@@ -559,7 +626,6 @@ export function TourListPage({
                       const val = e.target.value
                       setMaxPriceInput(val)
                       setAppliedFilters((prev) => ({ ...prev, maxPrice: val }))
-                      setCurrentPage(1)
                     }}
                   />
                 </div>
@@ -576,7 +642,6 @@ export function TourListPage({
                       const val = e.target.value as DurationFilterKey
                       setDurationInput(val)
                       setAppliedFilters((prev) => ({ ...prev, duration: val }))
-                      setCurrentPage(1)
                     }}
                   >
                     <option value="all">Tất cả thời lượng</option>
@@ -598,7 +663,6 @@ export function TourListPage({
                       const val = e.target.value as SeatFilterKey
                       setSeatStatusInput(val)
                       setAppliedFilters((prev) => ({ ...prev, seatStatus: val }))
-                      setCurrentPage(1)
                     }}
                   >
                     <option value="all">Tất cả tình trạng</option>
@@ -620,7 +684,6 @@ export function TourListPage({
                       const val = e.target.value as SortOptionKey
                       setSortByInput(val)
                       setAppliedFilters((prev) => ({ ...prev, sortBy: val }))
-                      setCurrentPage(1)
                     }}
                   >
                     <option value="default">Mặc định</option>
@@ -635,34 +698,296 @@ export function TourListPage({
           )}
         </form>
 
-        {/* Danh mục danh sách điểm đến / thành phố */}
-        <section className="card city-directory-card" aria-label="Danh mục điểm đến thành phố">
-          <div className="city-directory-header">
-            <strong>Danh mục điểm đến · Thành phố</strong>
-            <span>{activeTours.length} tour đang mở bán</span>
-          </div>
-          <div className="city-chips-row">
-            <button
-              type="button"
-              className={`city-chip ${appliedFilters.destination === 'all' ? 'active' : ''}`}
-              onClick={() => handleQuickCitySelect('all')}
-            >
-              Tất cả ({activeTours.length})
-            </button>
-            {cityDirectoryItems.map((item) => (
+        {/* Tìm kiếm nổi bật (chỉ tour du lịch trong nước) */}
+        <section className="featured-search-bar" aria-label="Tìm kiếm nổi bật trong nước">
+          <span className="featured-search-label">Tìm kiếm nổi bật:</span>
+          <div className="featured-search-chips">
+            {[
+              { label: 'Tour Tết Trong Nước', region: 'all' as const },
+              { label: 'Du Thuyền Hạ Long', destination: 'Quảng Ninh' },
+              { label: 'Biển Đảo Phú Quốc', keyword: 'Phú Quốc' },
+              { label: 'Săn Mây Tây Bắc', region: 'mien_bac' as const },
+              { label: 'Di Sản Miền Trung', region: 'mien_trung' as const },
+              { label: 'Sông Nước Miền Tây', region: 'mien_tay' as const },
+            ].map((item) => (
               <button
-                key={item.city}
+                key={item.label}
                 type="button"
-                className={`city-chip ${appliedFilters.destination === item.city ? 'active' : ''}`}
-                onClick={() => handleQuickCitySelect(item.city)}
+                className="featured-search-chip"
+                onClick={() => handleFeaturedTagClick(item)}
               >
-                {item.city} ({item.count})
+                <span aria-hidden="true">☆</span> {item.label}
               </button>
             ))}
           </div>
         </section>
 
+        {/* Banner Ưu đãi cho khách hàng (5 ưu đãi nội địa tự động trượt mượt) */}
+        <section
+          className="promo-banners-section"
+          aria-label="Ưu đãi dành cho khách hàng"
+        >
+          <div className="promo-banners-stage">
+            <button
+              type="button"
+              className="promo-edge-btn prev"
+              aria-label="Ưu đãi trước"
+              onClick={() => {
+                setEnableBannerTransition(true)
+                setBannerStep(
+                  (prev) =>
+                    (prev - 1 + PROMO_CAMPAIGNS.length) %
+                    PROMO_CAMPAIGNS.length,
+                )
+              }}
+            >
+              ‹
+            </button>
+
+            <div className="promo-banners-viewport">
+              <div
+                className={`promo-banners-track ${enableBannerTransition ? 'is-animated' : ''}`}
+                style={{ '--banner-step': bannerStep } as CSSProperties}
+                onTransitionEnd={() => {
+                  if (bannerStep >= PROMO_CAMPAIGNS.length) {
+                    setEnableBannerTransition(false)
+                    setBannerStep(0)
+                  }
+                }}
+              >
+                {bannerSlides.map((banner, idx) => (
+                  <div key={`${banner.id}-${idx}`} className="promo-banner-slide">
+                    <button
+                      type="button"
+                      className={`promo-banner-card tone-${banner.accentTone}`}
+                      onClick={() => handleSelectCampaignFromBanner(banner.id)}
+                    >
+                      <img
+                        src={banner.bannerImageUrl}
+                        alt={banner.bannerTitle}
+                        className="promo-banner-bg-img"
+                      />
+                      <div className="promo-banner-overlay" aria-hidden="true" />
+                      <div className="promo-banner-content">
+                        <div className="promo-banner-left">
+                          <div className="promo-banner-top">
+                            <span className="promo-banner-pill">{banner.tag}</span>
+                            <span className="promo-banner-scope">
+                              Du lịch trong nước
+                            </span>
+                          </div>
+                          <strong className="promo-banner-title">
+                            {banner.bannerTitle}
+                          </strong>
+                          <div className="promo-banner-highlight">
+                            {banner.discountBadge}
+                          </div>
+                          <p className="promo-banner-sub">{banner.bannerSub}</p>
+                          <div className="promo-banner-bottom">
+                            <span className="promo-banner-gift">
+                              ✦ {banner.giftNote}
+                            </span>
+                            <span className="promo-banner-cta">
+                              {banner.bannerCta} →
+                            </span>
+                          </div>
+                        </div>
+                        <div className="promo-banner-inset" aria-hidden="true">
+                          <img src={banner.bannerInsetImageUrl} alt="" />
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="promo-edge-btn next"
+              aria-label="Ưu đãi tiếp theo"
+              onClick={() => {
+                setEnableBannerTransition(true)
+                setBannerStep((prev) =>
+                  prev >= PROMO_CAMPAIGNS.length ? 1 : prev + 1,
+                )
+              }}
+            >
+              ›
+            </button>
+          </div>
+
+          <div className="promo-banner-dots" role="tablist" aria-label="Chọn banner ưu đãi">
+            {PROMO_CAMPAIGNS.map((camp, idx) => (
+              <button
+                key={camp.id}
+                type="button"
+                role="tab"
+                aria-selected={activeBannerDot === idx}
+                aria-label={`Ưu đãi ${idx + 1}: ${camp.tag}`}
+                className={`promo-dot-btn ${activeBannerDot === idx ? 'active' : ''}`}
+                onClick={() => {
+                  setEnableBannerTransition(true)
+                  setBannerStep(idx)
+                }}
+              />
+            ))}
+          </div>
+        </section>
+
+        {/* Danh sách khuyến mãi cho Tour & Các tour đang giảm giá */}
+        <section
+          id="promo-section"
+          className="card promo-showcase-card"
+          aria-label="Danh sách khuyến mãi cho Tour"
+        >
+          <div className="promo-showcase-header">
+            <div>
+              <div className="promo-showcase-title-row">
+                <span className="promo-icon-badge" aria-hidden="true">
+                  %
+                </span>
+                <h2>Danh sách khuyến mãi cho Tour</h2>
+              </div>
+              <p className="promo-showcase-subtitle">
+                Chọn một chương trình để xem ưu đãi và các tour du lịch trong nước đang giảm giá.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="back-link-btn"
+              style={{ margin: 0 }}
+              onClick={() => {
+                setExpandedAll(true)
+                document
+                  .getElementById('tour-list-section')
+                  ?.scrollIntoView({ behavior: 'smooth' })
+              }}
+            >
+              Xem tất cả tour ưu đãi &gt;
+            </button>
+          </div>
+
+            <div className="promo-campaign-tabs" role="tablist" aria-label="Chọn chương trình khuyến mãi">
+              {PROMO_CAMPAIGNS.map((camp) => (
+                <button
+                  key={camp.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={camp.id === activeCampaign.id}
+                  className={`city-chip ${camp.id === activeCampaign.id ? 'active' : ''}`}
+                  onClick={() => setActivePromoId(camp.id)}
+                >
+                  {camp.tag}
+                </button>
+              ))}
+            </div>
+
+            <div className="promo-ticket-box">
+              <div className="promo-ticket-left">
+                <span className="status-badge badge-blue">{activeCampaign.tag}</span>
+                <h3>{activeCampaign.title}</h3>
+                <p>{activeCampaign.description}</p>
+              </div>
+              <div className="promo-ticket-right">
+                <div className="promo-ticket-count">
+                  <span>Đang áp dụng</span>
+                  <strong>{promoToursForCampaign.length} tour</strong>
+                </div>
+                <div className="promo-countdown-wrap">
+                  <span>Kết thúc sau</span>
+                  <div className="promo-countdown-boxes">
+                    <div>
+                      <strong>{countdownParts.days}</strong>
+                      <small>Ngày</small>
+                    </div>
+                    <span>:</span>
+                    <div>
+                      <strong>{countdownParts.hours}</strong>
+                      <small>Giờ</small>
+                    </div>
+                    <span>:</span>
+                    <div>
+                      <strong>{countdownParts.minutes}</strong>
+                      <small>Phút</small>
+                    </div>
+                    <span>:</span>
+                    <div>
+                      <strong>{countdownParts.seconds}</strong>
+                      <small>Giây</small>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="promo-deals-header">
+              <span>TOUR ĐANG ÁP DỤNG</span>
+              {onSwitchViewMode && (
+                <button
+                  type="button"
+                  className="back-link-btn"
+                  style={{ margin: 0 }}
+                  onClick={() => onSwitchViewMode('all-tours')}
+                >
+                  Xem tất cả {activeTours.length} tour
+                </button>
+              )}
+            </div>
+
+            <div className="promo-deals-grid">
+              {promoToursForCampaign.map((tour) => {
+                const tourRegion = inferTourRegion(tour.diemDen, tour.khuVuc)
+                return (
+                  <article key={tour.id} className="card promo-deal-card">
+                    <TourThumbnail
+                      theme={tour.thumbnailTheme}
+                      title={tour.tenTour}
+                      imageUrl={tour.anhBiaUrl}
+                      tagLabel={`${tour.diemDen} · ${TOUR_REGION_LABELS[tourRegion]}`}
+                      topBadge={`Giá sốc · Còn ${tour.suatUuDai ?? tour.soChoConLai} suất ưu đãi`}
+                      onQuickView={() => setQuickViewTour(tour)}
+                    />
+                    <div className="promo-deal-body">
+                      <h3 className="promo-deal-title">{tour.tenTour}</h3>
+                      <div className="promo-deal-meta">
+                        {tour.maTour && <span>Mã: {tour.maTour}</span>}
+                        <span>
+                          {tour.ngayKhoiHanh} · {tour.soNgay}N{Math.max(1, tour.soNgay - 1)}Đ
+                        </span>
+                        <span>
+                          Khởi hành: {tour.diemKhoiHanh ?? 'TP. Hồ Chí Minh'} · Còn{' '}
+                          <strong style={{ color: '#b91c1c' }}>{tour.soChoConLai} chỗ</strong>
+                        </span>
+                      </div>
+                      <div className="promo-deal-footer">
+                        <div>
+                          {tour.giaGoc && (
+                            <div className="tour-price-old">
+                              Giá từ: {formatCurrencyVND(tour.giaGoc)}
+                            </div>
+                          )}
+                          <div className="promo-deal-price">
+                            {formatCurrencyVND(tour.gia)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => onSelectTour(tour.id)}
+                        >
+                          Đặt ngay
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+
         <div
+          id="tour-list-section"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -672,9 +997,9 @@ export function TourListPage({
           }}
         >
           <h2 className="section-title">
-            {isShowingAllTours
+            {showAllTours || filteredTours.length <= INITIAL_VISIBLE_COUNT
               ? `Danh sách tất cả tour (${filteredTours.length} tour)`
-              : 'Danh sách tour'}
+              : `Danh sách tour nổi bật (${visibleTours.length}/${filteredTours.length} tour)`}
           </h2>
           {hasActiveFilters && (
             <button
@@ -705,6 +1030,7 @@ export function TourListPage({
           <div className="tours-grid">
             {visibleTours.map((tour) => {
               const pendingSeats = pendingSeatsByTour[tour.id] ?? 0
+              const waitlistSeats = waitlistSeatsByTour[tour.id] ?? 0
               const tourRegion = inferTourRegion(tour.diemDen, tour.khuVuc)
               return (
                 <article key={tour.id} className="card tour-card">
@@ -713,6 +1039,7 @@ export function TourListPage({
                     title={tour.tenTour}
                     imageUrl={tour.anhBiaUrl}
                     tagLabel={`${tour.diemDen} · ${TOUR_REGION_LABELS[tourRegion]}`}
+                    onQuickView={() => setQuickViewTour(tour)}
                   />
                   <div className="tour-card-body">
                     <h3 className="tour-card-title">{tour.tenTour}</h3>
@@ -723,8 +1050,15 @@ export function TourListPage({
                     <div className="tour-card-updated">
                       Cập nhật gần nhất: {tour.ngayCapNhatGanNhat}
                     </div>
-                    <div className="tour-card-price">
-                      {formatCurrencyVND(tour.gia)} / người
+                    <div className="tour-card-price-row">
+                      {tour.giaGoc && tour.giaGoc > tour.gia && (
+                        <span className="tour-price-old">
+                          {formatCurrencyVND(tour.giaGoc)}
+                        </span>
+                      )}
+                      <div className="tour-card-price">
+                        {formatCurrencyVND(tour.gia)} / người
+                      </div>
                     </div>
                     <div className="tour-card-footer">
                       <div className="tour-seats-col">
@@ -738,14 +1072,31 @@ export function TourListPage({
                             Chờ xác nhận: {pendingSeats} chỗ
                           </span>
                         )}
+                        {waitlistSeats > 0 && (
+                          <span
+                            className="tour-seats-pending"
+                            style={{ color: '#6d28d9' }}
+                          >
+                            Danh sách chờ: {waitlistSeats} chỗ
+                          </span>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => onSelectTour(tour.id)}
-                      >
-                        Xem chi tiết
-                      </button>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost-border btn-sm"
+                          onClick={() => setQuickViewTour(tour)}
+                        >
+                          Xem nhanh
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => onSelectTour(tour.id)}
+                        >
+                          Xem chi tiết
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -754,41 +1105,120 @@ export function TourListPage({
           </div>
         )}
 
-        {/* Phân trang: Trước · 1 · 2 · 3 · Sau (hiển thị khi ở chế độ Trang chủ phân trang) */}
-        {!isShowingAllTours && (
-          <nav className="pagination-bar" aria-label="Phân trang danh sách tour">
-            <span>Phân trang:</span>
+        {filteredTours.length > INITIAL_VISIBLE_COUNT && (
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'center',
+              marginTop: 22,
+            }}
+          >
             <button
               type="button"
-              className="page-btn"
-              disabled={safePage <= 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="btn btn-outline"
+              onClick={() => {
+                if (showAllTours) {
+                  setExpandedAll(false)
+                  if (isShowingAllTours) {
+                    onSwitchViewMode?.('home')
+                  }
+                  document
+                    .getElementById('tour-list-section')
+                    ?.scrollIntoView({ behavior: 'smooth' })
+                } else {
+                  setExpandedAll(true)
+                }
+              }}
             >
-              Trước
+              {showAllTours
+                ? '▲ Thu gọn'
+                : `Xem tất cả tour (${filteredTours.length})`}
             </button>
-            {Array.from({ length: totalPages }, (_, idx) => idx + 1).map(
-              (pageNum) => (
-                <button
-                  key={pageNum}
-                  type="button"
-                  className={`page-btn ${safePage === pageNum ? 'active' : ''}`}
-                  onClick={() => setCurrentPage(pageNum)}
-                >
-                  {pageNum}
-                </button>
-              ),
-            )}
-            <button
-              type="button"
-              className="page-btn"
-              disabled={safePage >= totalPages}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Sau
-            </button>
-          </nav>
+          </div>
         )}
+
+        {/* Phần Về chúng tôi (Du lịch nội địa THALASSA) */}
+        <section
+          id="about-thalassa"
+          className="card about-section-card"
+          aria-label="Về chúng tôi — Công ty Du lịch Nội địa THALASSA"
+        >
+          <div className="about-section-grid">
+            <div className="about-left">
+              <div className="about-eyebrow">VỀ CHÚNG TÔI</div>
+              <div className="about-company-sub">
+                Công ty Du lịch Nội địa THALASSA
+              </div>
+              <h2 className="about-heading">
+                NÂNG TẦM HÀNH TRÌNH KHÁM PHÁ VIỆT NAM
+              </h2>
+              <p className="about-desc">
+                THALASSA chuyên tổ chức các tour du lịch trong nước trọn gói từ
+                Bắc chí Nam, kiến tạo những hành trình an toàn, minh bạch và
+                giàu bản sắc văn hóa địa phương cho từng gia đình, nhóm bạn và
+                doanh nghiệp Việt.
+              </p>
+              <ul className="about-checklist">
+                <li>✓ Tour trọn gói 3 miền Bắc – Trung – Nam & Miền Tây</li>
+                <li>✓ Vé máy bay, khách sạn & du thuyền nội địa chuẩn sao</li>
+                <li>✓ Du lịch nghỉ dưỡng, khám phá & team building</li>
+                <li>✓ Hỗ trợ tư vấn lịch trình & chăm sóc 24/7</li>
+              </ul>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setExpandedAll(true)
+                  document
+                    .getElementById('tour-list-section')
+                    ?.scrollIntoView({ behavior: 'smooth' })
+                }}
+              >
+                Tìm hiểu & Khám phá Tour &gt;
+              </button>
+            </div>
+
+            <div className="about-right">
+              <div className="about-brand-wrap">
+                <img
+                  src={thalassaLogoNavy}
+                  alt="THALASSA"
+                  className="about-brand-logo"
+                />
+                <span className="about-brand-tagline">
+                  HÀNH TRÌNH VIỆT · GIÁ TRỊ THẬT
+                </span>
+              </div>
+              <div className="about-stats-grid">
+                <div className="about-stat-card primary">
+                  <strong>15+</strong>
+                  <span>Năm kinh nghiệm nội địa</span>
+                </div>
+                <div className="about-stat-card">
+                  <strong>250K+</strong>
+                  <span>Lượt khách phục vụ</span>
+                </div>
+                <div className="about-stat-card">
+                  <strong>34</strong>
+                  <span>Tỉnh thành Việt Nam</span>
+                </div>
+                <div className="about-stat-card">
+                  <strong>100%</strong>
+                  <span>Tour trong nước chọn lọc</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
       </div>
+
+      {quickViewTour && (
+        <TourQuickViewModal
+          tour={quickViewTour}
+          onClose={() => setQuickViewTour(null)}
+          onSelectTour={onSelectTour}
+        />
+      )}
     </main>
   )
 }

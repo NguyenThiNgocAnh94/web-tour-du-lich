@@ -14,6 +14,9 @@ import { ClientLoginPage } from './client/pages/ClientLoginPage'
 import { MemberPage } from './client/pages/MemberPage'
 import { TourDetailPage } from './client/pages/TourDetailPage'
 import { TourListPage } from './client/pages/TourListPage'
+import { CskhGuard } from './cskh/components/CskhGuard'
+import type { CskhSectionKey } from './cskh/layouts/CskhLayout'
+import { CskhPage } from './cskh/pages/CskhPage'
 import {
   apiAdminRequest,
   apiCreateAdminAccount,
@@ -21,34 +24,80 @@ import {
   apiRegister,
 } from './shared/lib/adminApiClient'
 import {
+  STORE_KEYS,
   loadOrdersStore,
+  loadSupportThreadsStore,
   loadToursStore,
   loadUsersStore,
   saveOrdersStore,
+  saveSupportThreadsStore,
   saveToursStore,
   saveUsersStore,
 } from './shared/lib/appStore'
 import { navigateTo, parsePathname, type AppRoute } from './shared/lib/router'
 import {
+  forfeitAndPromoteOrders,
+  getDaysUntilDeparture,
+  isOrderReadyForForfeiture,
+  promoteWaitlistForTour,
+} from './shared/lib/waitlistEngine'
+import {
   ORDER_FLOW_STEPS,
+  isTerminalOrderStatus,
   type BookingOrder,
   type OrderStatus,
+  type SupportThread,
   type Tour,
   type UserProfile,
 } from './shared/types/tour'
 import { getTodayDdmmyyyy } from './shared/utils/format'
 
+function loadBootstrappedToursAndOrders(): {
+  tours: Tour[]
+  orders: BookingOrder[]
+} {
+  const initialTours = loadToursStore()
+  const initialOrders = loadOrdersStore()
+  const pastDepartureIds = initialOrders
+    .filter((o) => {
+      if (!isOrderReadyForForfeiture(o)) return false
+      const days = getDaysUntilDeparture(o.ngayKhoiHanh)
+      return days !== null && days < 0
+    })
+    .map((o) => o.id)
+  if (pastDepartureIds.length === 0) {
+    return { tours: initialTours, orders: initialOrders }
+  }
+  const res = forfeitAndPromoteOrders(
+    initialOrders,
+    initialTours,
+    pastDepartureIds,
+    'Hệ thống tự động',
+    'Đã đến ngày khởi hành nhưng chưa xác nhận & thanh toán đủ — tự động mất cọc và chuyển danh sách chờ',
+  )
+  if (res.forfeitedCount > 0) {
+    saveOrdersStore(res.nextOrders)
+    saveToursStore(res.nextTours)
+    return { tours: res.nextTours, orders: res.nextOrders }
+  }
+  return { tours: initialTours, orders: initialOrders }
+}
+
 export function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     parsePathname(window.location.pathname),
   )
+  const [initialBoot] = useState(() => loadBootstrappedToursAndOrders())
   const [selectedTourId, setSelectedTourId] = useState<string>(
-    () => loadToursStore()[0]?.id ?? 'tour-1',
+    () => initialBoot.tours[0]?.id ?? 'tour-1',
   )
 
-  const [tours, setTours] = useState<Tour[]>(() => loadToursStore())
-  const [orders, setOrders] = useState<BookingOrder[]>(() => loadOrdersStore())
+  const [tours, setTours] = useState<Tour[]>(() => initialBoot.tours)
+  const [orders, setOrders] = useState<BookingOrder[]>(() => initialBoot.orders)
   const [users, setUsers] = useState<UserProfile[]>(() => loadUsersStore())
+  const [supportThreads, setSupportThreads] = useState<SupportThread[]>(() =>
+    loadSupportThreadsStore(),
+  )
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null)
   const [authToken, setAuthToken] = useState<string | null>(null)
   const [switcherOpen, setSwitcherOpen] = useState(false)
@@ -62,8 +111,17 @@ export function App() {
     const onPopState = () => {
       setRoute(parsePathname(window.location.pathname))
     }
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORE_KEYS.SUPPORT_THREADS_KEY) {
+        setSupportThreads(loadSupportThreadsStore())
+      }
+    }
     window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('storage', onStorage)
+    }
   }, [])
 
   useEffect(() => {
@@ -76,8 +134,6 @@ export function App() {
     setToast({ message, isError })
   }
 
-  const demoMember =
-    users.find((u) => u.role === 'member' && !u.biKhoa) ?? users[0]
   const demoAdmin =
     users.find((u) => u.role === 'admin' && !u.biKhoa) ?? users[3]
 
@@ -93,6 +149,15 @@ export function App() {
         .filter(
           (o) =>
             o.tourId === selectedTour.id && o.trangThai === 'cho_xac_nhan',
+        )
+        .reduce((sum, o) => sum + o.soKhach, 0)
+    : 0
+
+  const selectedTourWaitlistSeats = selectedTour
+    ? orders
+        .filter(
+          (o) =>
+            o.tourId === selectedTour.id && o.trangThai === 'danh_sach_cho',
         )
         .reduce((sum, o) => sum + o.soKhach, 0)
     : 0
@@ -114,6 +179,8 @@ export function App() {
       notify(`Xin chào, ${res.user.hoTen}!`)
       if (res.user.role === 'admin') {
         navigateTo('/admin/reports')
+      } else if (res.user.role === 'cskh') {
+        navigateTo('/cskh/vehicles')
       } else {
         navigateTo('/member')
       }
@@ -141,8 +208,20 @@ export function App() {
       }
       setCurrentUser(matched)
       setAuthToken(null)
-      notify(`Đã vào Cổng Quản trị: ${matched.hoTen}`)
+      notify(`Xin chào Admin: ${matched.hoTen}`)
       navigateTo('/admin/reports')
+      return null
+    }
+    if (matched.role === 'cskh') {
+      if (password !== '12345@') {
+        const msg = 'Mật khẩu Chăm sóc khách hàng không chính xác.'
+        notify(msg, true)
+        return msg
+      }
+      setCurrentUser(matched)
+      setAuthToken(null)
+      notify(`Xin chào CSKH: ${matched.hoTen}`)
+      navigateTo('/cskh/vehicles')
       return null
     }
     setCurrentUser(matched)
@@ -204,10 +283,6 @@ export function App() {
     return null
   }
 
-  const handleQuickCustomerDemoLogin = async () => {
-    await handleClientLoginSubmit(demoMember.email, 'demo1234')
-  }
-
   const handleClientLogout = () => {
     setCurrentUser(null)
     setAuthToken(null)
@@ -218,7 +293,7 @@ export function App() {
   const handleAdminLogout = () => {
     setCurrentUser(null)
     setAuthToken(null)
-    notify('Đã đăng xuất khỏi Cổng Quản trị.')
+    notify('Đã đăng xuất tài khoản Admin.')
     navigateTo('/login')
   }
 
@@ -231,30 +306,37 @@ export function App() {
     email: string
     diaChi: string
     ghiChu: string
+    isWaitlist?: boolean
   }) => {
     if (!currentUser) {
       navigateTo('/login')
       return
     }
-    if (currentUser.role === 'admin') {
+    if (currentUser.role === 'admin' || currentUser.role === 'cskh') {
       notify(
-        'Tài khoản Admin không đặt tour trực tiếp. Hãy chuyển sang tài khoản Khách hàng tại /login.',
+        'Tài khoản nội bộ (Admin/CSKH) không đặt tour trực tiếp. Hãy chuyển sang tài khoản Khách hàng tại /login.',
         true,
       )
       return
     }
 
     const tour = tours.find((t) => t.id === payload.tourId)
-    if (!tour || tour.soChoConLai < payload.soKhach) {
-      notify('Số chỗ còn lại không đủ cho đơn đặt này.', true)
+    if (!tour) {
+      notify('Không tìm thấy thông tin tour.', true)
       return
     }
 
+    const shouldWaitlist =
+      Boolean(payload.isWaitlist) || tour.soChoConLai < payload.soKhach
+
     const codeNum = String(orders.length + 261208)
     const today = getTodayDdmmyyyy()
+    const initialStatus: OrderStatus = shouldWaitlist
+      ? 'danh_sach_cho'
+      : 'cho_xac_nhan'
     const newOrder: BookingOrder = {
       id: `ord-${Date.now()}`,
-      maDon: `TDL-${codeNum}`,
+      maDon: `${shouldWaitlist ? 'WL' : 'TDL'}-${codeNum}`,
       tourId: tour.id,
       tenTour: tour.tenTour,
       diemDen: tour.diemDen,
@@ -268,7 +350,7 @@ export function App() {
       soKhach: payload.soKhach,
       donGiaLucDat: tour.gia,
       tongTien: tour.gia * payload.soKhach,
-      trangThai: 'cho_xac_nhan',
+      trangThai: initialStatus,
       ngayCapNhatGanNhat: today,
       ghiChu: payload.ghiChu || undefined,
       thanhToanList: [],
@@ -276,32 +358,42 @@ export function App() {
         {
           id: `hist-${Date.now()}`,
           tuTrangThai: null,
-          denTrangThai: 'cho_xac_nhan',
+          denTrangThai: initialStatus,
           nguoiDoi: `${currentUser.hoTen} (Khách hàng)`,
           thoiGian: today,
-          lyDo: 'Khách hàng tạo đơn đặt tour mới',
+          lyDo: shouldWaitlist
+            ? `Đăng ký danh sách chờ (${payload.soKhach} khách, tour chỉ còn ${tour.soChoConLai} chỗ trống)`
+            : 'Khách hàng tạo đơn đặt tour mới',
         },
       ],
     }
 
     const nextOrders = [newOrder, ...orders]
-    const nextTours = tours.map((t) =>
-      t.id === tour.id
-        ? { ...t, soChoConLai: Math.max(0, t.soChoConLai - payload.soKhach) }
-        : t,
-    )
+    const nextTours = shouldWaitlist
+      ? tours
+      : tours.map((t) =>
+          t.id === tour.id
+            ? { ...t, soChoConLai: Math.max(0, t.soChoConLai - payload.soKhach) }
+            : t,
+        )
     setOrders(nextOrders)
     setTours(nextTours)
     saveOrdersStore(nextOrders)
     saveToursStore(nextTours)
-    notify(`Đặt tour thành công! Mã đơn của bạn là ${newOrder.maDon}.`)
+    notify(
+      shouldWaitlist
+        ? `Đã đăng ký danh sách chờ thành công! Mã đăng ký: ${newOrder.maDon}.`
+        : `Đặt tour thành công! Mã đơn của bạn là ${newOrder.maDon}.`,
+    )
     navigateTo('/member')
   }
 
   const handleCancelOrder = (orderId: string) => {
     const target = orders.find((o) => o.id === orderId)
     if (!target) return
+    const isWaitlist = target.trangThai === 'danh_sach_cho'
     if (
+      !isWaitlist &&
       target.trangThai !== 'cho_xac_nhan' &&
       target.trangThai !== 'da_xac_nhan'
     ) {
@@ -311,7 +403,7 @@ export function App() {
 
     const actorName = currentUser?.hoTen ?? target.khachHang
     const today = getTodayDdmmyyyy()
-    const nextOrders = orders.map((o) =>
+    const cancelledOrders = orders.map((o) =>
       o.id === orderId
         ? {
             ...o,
@@ -325,13 +417,23 @@ export function App() {
                 denTrangThai: 'da_huy' as const,
                 nguoiDoi: `${actorName} (Khách hàng)`,
                 thoiGian: today,
-                lyDo: 'Khách hàng yêu cầu hủy đặt tour',
+                lyDo: isWaitlist
+                  ? 'Khách hàng hủy đăng ký danh sách chờ'
+                  : 'Khách hàng yêu cầu hủy đặt tour',
               },
             ],
           }
         : o,
     )
-    const nextTours = tours.map((t) =>
+
+    if (isWaitlist) {
+      setOrders(cancelledOrders)
+      saveOrdersStore(cancelledOrders)
+      notify(`Đã hủy đăng ký danh sách chờ ${target.maDon}.`)
+      return
+    }
+
+    const restoredTours = tours.map((t) =>
       t.id === target.tourId
         ? {
             ...t,
@@ -339,11 +441,131 @@ export function App() {
           }
         : t,
     )
+    const promoted = promoteWaitlistForTour(
+      cancelledOrders,
+      restoredTours,
+      target.tourId,
+      `${actorName} (Hệ thống tự động)`,
+      `Tự động chuyển chỗ do đơn ${target.maDon} hủy`,
+    )
+    setOrders(promoted.nextOrders)
+    setTours(promoted.nextTours)
+    saveOrdersStore(promoted.nextOrders)
+    saveToursStore(promoted.nextTours)
+    notify(
+      promoted.promotedOrders.length > 0
+        ? `Đã hủy đơn ${target.maDon} và tự động chuyển chỗ cho ${promoted.promotedOrders.length} đơn trong danh sách chờ.`
+        : `Đã hủy đơn ${target.maDon} và hoàn trả ${target.soKhach} chỗ.`,
+    )
+  }
+
+  const handleMemberConfirmAndPay = (
+    orderId: string,
+    action: 'confirm_only' | 'deposit' | 'confirm_and_pay_full',
+  ) => {
+    const target = orders.find((o) => o.id === orderId)
+    if (!target || !currentUser) return
+    const today = getTodayDdmmyyyy()
+    const daThu = target.thanhToanList.reduce((sum, p) => sum + p.soTien, 0)
+    const conLai = Math.max(0, target.tongTien - daThu)
+
+    const nextOrders = orders.map((o) => {
+      if (o.id !== orderId) return o
+
+      if (action === 'confirm_only') {
+        return {
+          ...o,
+          xacNhanDiTour: true,
+          thoiGianXacNhanDiTour: today,
+          ngayCapNhatGanNhat: today,
+          lichSuTrangThai: [
+            ...(o.lichSuTrangThai ?? []),
+            {
+              id: `hist-cfm-${Date.now()}`,
+              tuTrangThai: o.trangThai,
+              denTrangThai: o.trangThai,
+              nguoiDoi: `${currentUser.hoTen} (Khách hàng)`,
+              thoiGian: today,
+              lyDo: 'Khách hàng xác nhận sẽ đi tour trước khởi hành',
+            },
+          ],
+        }
+      }
+
+      if (action === 'deposit') {
+        const depositAmt = Math.round(o.tongTien * 0.3)
+        return {
+          ...o,
+          trangThai: 'da_dat_coc' as const,
+          ngayCapNhatGanNhat: today,
+          thanhToanList: [
+            ...o.thanhToanList,
+            {
+              id: `pay-${Date.now()}`,
+              loai: 'dat_coc' as const,
+              soTien: depositAmt,
+              ngayNhan: today,
+              ghiChu: 'Khách hàng đặt cọc trước 30%',
+              nguoiGhi: currentUser.hoTen,
+            },
+          ],
+          lichSuTrangThai: [
+            ...(o.lichSuTrangThai ?? []),
+            {
+              id: `hist-dep-${Date.now()}`,
+              tuTrangThai: o.trangThai,
+              denTrangThai: 'da_dat_coc' as const,
+              nguoiDoi: `${currentUser.hoTen} (Khách hàng)`,
+              thoiGian: today,
+              lyDo: 'Khách hàng thanh toán đặt cọc 30%',
+            },
+          ],
+        }
+      }
+
+      return {
+        ...o,
+        trangThai: 'da_thanh_toan' as const,
+        xacNhanDiTour: true,
+        thoiGianXacNhanDiTour: today,
+        ngayCapNhatGanNhat: today,
+        thanhToanList:
+          conLai > 0
+            ? [
+                ...o.thanhToanList,
+                {
+                  id: `pay-${Date.now()}`,
+                  loai: 'thanh_toan' as const,
+                  soTien: conLai,
+                  ngayNhan: today,
+                  ghiChu: 'Khách hàng xác nhận đi tour & thanh toán đủ phần còn lại',
+                  nguoiGhi: currentUser.hoTen,
+                },
+              ]
+            : o.thanhToanList,
+        lichSuTrangThai: [
+          ...(o.lichSuTrangThai ?? []),
+          {
+            id: `hist-full-${Date.now()}`,
+            tuTrangThai: o.trangThai,
+            denTrangThai: 'da_thanh_toan' as const,
+            nguoiDoi: `${currentUser.hoTen} (Khách hàng)`,
+            thoiGian: today,
+            lyDo: 'Khách hàng xác nhận sẽ đi và thanh toán đầy đủ trước khởi hành',
+          },
+        ],
+      }
+    })
+
     setOrders(nextOrders)
-    setTours(nextTours)
     saveOrdersStore(nextOrders)
-    saveToursStore(nextTours)
-    notify(`Đã hủy đơn ${target.maDon} và hoàn trả ${target.soKhach} chỗ.`)
+    notify(
+      action === 'confirm_only'
+        ? `Đã xác nhận sẽ đi tour cho đơn ${target.maDon}.`
+        : action === 'deposit'
+          ? `Đã ghi nhận đặt cọc cho đơn ${target.maDon}.`
+          : `Đã xác nhận đi tour và thanh toán đủ cho đơn ${target.maDon}!`,
+    )
   }
 
   const handleAdminTransitionOrder = async (
@@ -371,10 +593,108 @@ export function App() {
       return
     }
 
-    const isTerminal =
-      target.trangThai === 'da_di_tour' || target.trangThai === 'da_huy'
-    if (isTerminal) {
+    if (isTerminalOrderStatus(target.trangThai)) {
       notify('Đơn đã ở trạng thái cuối, không thể chuyển tiếp.', true)
+      return
+    }
+
+    const adminName = currentUser?.role === 'admin' ? currentUser.hoTen : demoAdmin.hoTen
+    const today = getTodayDdmmyyyy()
+
+    // Xử lý mất cọc -> giải phóng chỗ & tự động chuyển sang danh sách chờ
+    if (nextStatus === 'mat_coc') {
+      const res = forfeitAndPromoteOrders(
+        orders,
+        tours,
+        [orderId],
+        `${adminName} (Admin)`,
+        lyDo ||
+          'Quá hạn xác nhận đi tour và thanh toán đủ trước ngày khởi hành 2 ngày — mất cọc, tự động chuyển chỗ cho danh sách chờ',
+      )
+      setOrders(res.nextOrders)
+      setTours(res.nextTours)
+      saveOrdersStore(res.nextOrders)
+      saveToursStore(res.nextTours)
+      notify(
+        res.promotedOrders.length > 0
+          ? `Đơn ${target.maDon} đã chuyển Mất cọc và tự động cấp chỗ cho ${res.promotedOrders.length} đơn trong danh sách chờ.`
+          : `Đã đánh dấu Mất cọc cho đơn ${target.maDon} và hoàn trả ${target.soKhach} chỗ trống.`,
+      )
+      return
+    }
+
+    // Xử lý chuyển thủ công từ Danh sách chờ sang Chờ xác nhận hoặc Hủy chờ
+    if (target.trangThai === 'danh_sach_cho') {
+      if (nextStatus === 'cho_xac_nhan') {
+        const linkedTour = tours.find((t) => t.id === target.tourId)
+        if (!linkedTour || linkedTour.soChoConLai < target.soKhach) {
+          notify(
+            `Tour chưa đủ ${target.soKhach} chỗ trống để chuyển đơn danh sách chờ này.`,
+            true,
+          )
+          return
+        }
+        const nextOrders = orders.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                trangThai: 'cho_xac_nhan' as const,
+                ngayCapNhatGanNhat: today,
+                lichSuTrangThai: [
+                  ...(o.lichSuTrangThai ?? []),
+                  {
+                    id: `hist-${Date.now()}`,
+                    tuTrangThai: 'danh_sach_cho' as const,
+                    denTrangThai: 'cho_xac_nhan' as const,
+                    nguoiDoi: `${adminName} (Admin)`,
+                    thoiGian: today,
+                    lyDo: lyDo || 'Chuyển từ danh sách chờ sang Chờ xác nhận',
+                  },
+                ],
+              }
+            : o,
+        )
+        const nextTours = tours.map((t) =>
+          t.id === target.tourId
+            ? { ...t, soChoConLai: Math.max(0, t.soChoConLai - target.soKhach) }
+            : t,
+        )
+        setOrders(nextOrders)
+        setTours(nextTours)
+        saveOrdersStore(nextOrders)
+        saveToursStore(nextTours)
+        notify(`Đã chuyển đơn ${target.maDon} từ danh sách chờ vào danh sách chính thức.`)
+        return
+      }
+
+      if (nextStatus === 'da_huy') {
+        const nextOrders = orders.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                trangThai: 'da_huy' as const,
+                ngayCapNhatGanNhat: today,
+                lichSuTrangThai: [
+                  ...(o.lichSuTrangThai ?? []),
+                  {
+                    id: `hist-${Date.now()}`,
+                    tuTrangThai: 'danh_sach_cho' as const,
+                    denTrangThai: 'da_huy' as const,
+                    nguoiDoi: `${adminName} (Admin)`,
+                    thoiGian: today,
+                    lyDo: lyDo || 'Admin hủy đăng ký danh sách chờ',
+                  },
+                ],
+              }
+            : o,
+        )
+        setOrders(nextOrders)
+        saveOrdersStore(nextOrders)
+        notify(`Đã hủy đăng ký danh sách chờ ${target.maDon}.`)
+        return
+      }
+
+      notify('Đơn danh sách chờ chỉ được chuyển sang Chờ xác nhận hoặc Đã hủy.', true)
       return
     }
 
@@ -387,14 +707,12 @@ export function App() {
       }
     }
 
-    const adminName = currentUser?.role === 'admin' ? currentUser.hoTen : demoAdmin.hoTen
-    const today = getTodayDdmmyyyy()
-
-    const nextOrders = orders.map((o) => {
+    const updatedOrders = orders.map((o) => {
       if (o.id !== orderId) return o
       return {
         ...o,
         trangThai: nextStatus,
+        xacNhanDiTour: nextStatus === 'da_thanh_toan' ? true : o.xacNhanDiTour,
         ngayCapNhatGanNhat: today,
         thanhToanList: payment
           ? [
@@ -419,11 +737,9 @@ export function App() {
         ],
       }
     })
-    setOrders(nextOrders)
-    saveOrdersStore(nextOrders)
 
-    if (nextStatus === 'da_huy' && target.trangThai !== 'da_huy') {
-      const nextTours = tours.map((t) =>
+    if (nextStatus === 'da_huy') {
+      const restoredTours = tours.map((t) =>
         t.id === target.tourId
           ? {
               ...t,
@@ -434,11 +750,63 @@ export function App() {
             }
           : t,
       )
-      setTours(nextTours)
-      saveToursStore(nextTours)
+      const promoted = promoteWaitlistForTour(
+        updatedOrders,
+        restoredTours,
+        target.tourId,
+        `${adminName} (Admin · Tự động)`,
+        `Tự động chuyển chỗ do hủy đơn ${target.maDon}`,
+      )
+      setOrders(promoted.nextOrders)
+      setTours(promoted.nextTours)
+      saveOrdersStore(promoted.nextOrders)
+      saveToursStore(promoted.nextTours)
+      notify(
+        promoted.promotedOrders.length > 0
+          ? `Đã hủy đơn ${target.maDon} và tự động chuyển chỗ cho ${promoted.promotedOrders.length} đơn danh sách chờ.`
+          : `Đã hủy đơn ${target.maDon} và hoàn trả ${target.soKhach} chỗ.`,
+      )
+      return
     }
 
+    setOrders(updatedOrders)
+    saveOrdersStore(updatedOrders)
     notify(`Đã cập nhật trạng thái đơn ${target.maDon}.`)
+  }
+
+  const handleAdminProcessOverdueWaitlist = async () => {
+    const overdueIds = orders
+      .filter((o) => isOrderReadyForForfeiture(o))
+      .map((o) => o.id)
+    if (overdueIds.length === 0) {
+      notify('Không có đơn quá hạn xác nhận/thanh toán trong ngưỡng 2 ngày.')
+      return
+    }
+    const apiRes = await apiAdminRequest(
+      '/api/admin/orders/process-waitlist',
+      'POST',
+      authToken,
+      { orderIds: overdueIds },
+    )
+    if (!apiRes.ok) {
+      notify(apiRes.message ?? 'Không có quyền thực hiện thao tác Admin.', true)
+      return
+    }
+
+    const adminName = currentUser?.role === 'admin' ? currentUser.hoTen : demoAdmin.hoTen
+    const res = forfeitAndPromoteOrders(
+      orders,
+      tours,
+      overdueIds,
+      `${adminName} (Hệ thống Admin)`,
+    )
+    setOrders(res.nextOrders)
+    setTours(res.nextTours)
+    saveOrdersStore(res.nextOrders)
+    saveToursStore(res.nextTours)
+    notify(
+      `Đã xử lý mất cọc ${res.forfeitedCount} đơn quá hạn và tự động chuyển chỗ cho ${res.promotedOrders.length} đơn từ danh sách chờ.`,
+    )
   }
 
   const handleAdminUpdateOrder = async (
@@ -459,14 +827,14 @@ export function App() {
       return false
     }
 
-    const isTerminal =
-      target.trangThai === 'da_di_tour' || target.trangThai === 'da_huy'
+    const isTerminal = isTerminalOrderStatus(target.trangThai)
+    const isWaitlist = target.trangThai === 'danh_sach_cho'
     const finalTourId = isTerminal ? target.tourId : payload.tourId
     const finalPassengers = isTerminal ? target.soKhach : Math.max(1, payload.soKhach)
     const finalDeparture = isTerminal ? target.ngayKhoiHanh : payload.ngayKhoiHanh
 
     let nextTours = tours
-    if (!isTerminal) {
+    if (!isTerminal && !isWaitlist) {
       if (finalTourId === target.tourId) {
         const seatDiff = finalPassengers - target.soKhach
         if (seatDiff > nextTour.soChoConLai) {
@@ -763,6 +1131,139 @@ export function App() {
     notify('Đã xóa tour khỏi danh sách mở bán.')
   }
 
+  const handleSendSupportMessage = (payload: {
+    customerName: string
+    customerEmail: string
+    customerPhone: string
+    subject: string
+    content: string
+    threadId?: string
+    botReplyText?: string
+    silent?: boolean
+  }): string => {
+    if (!currentUser) {
+      notify('Vui lòng đăng nhập tài khoản để hỏi Mini Thalassa và Chăm sóc khách hàng.')
+      navigateTo('/login')
+      return ''
+    }
+    const nowMs = Date.now()
+    const nowTime = `${getTodayDdmmyyyy()} ${new Date().toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`
+    const existing = payload.threadId
+      ? supportThreads.find((t) => t.id === payload.threadId)
+      : undefined
+
+    const appendedMessages = [
+      {
+        id: `msg-${nowMs}`,
+        sender: 'customer' as const,
+        senderName: payload.customerName,
+        content: payload.content,
+        timestamp: nowTime,
+      },
+      ...(payload.botReplyText
+        ? [
+            {
+              id: `msg-bot-${nowMs + 1}`,
+              sender: 'bot' as const,
+              senderName: 'Mini Thalassa',
+              content: payload.botReplyText,
+              timestamp: nowTime,
+            },
+          ]
+        : []),
+    ]
+
+    if (existing) {
+      const updatedThread: SupportThread = {
+        ...existing,
+        subject: existing.subject || payload.subject,
+        status: 'cho_phan_hoi',
+        isNew: true,
+        lastActivityMs: nowMs,
+        updatedAt: nowTime,
+        messages: [...existing.messages, ...appendedMessages],
+      }
+      const nextThreads = [
+        updatedThread,
+        ...supportThreads.filter((t) => t.id !== existing.id),
+      ]
+      setSupportThreads(nextThreads)
+      saveSupportThreadsStore(nextThreads)
+      if (!payload.silent) {
+        notify('Đã gửi câu hỏi tới bộ phận Chăm sóc khách hàng.')
+      }
+      return existing.id
+    }
+
+    const newThread: SupportThread = {
+      id: `sup-${nowMs}`,
+      customerName: payload.customerName,
+      customerEmail: payload.customerEmail,
+      customerPhone: payload.customerPhone || undefined,
+      subject: payload.subject,
+      status: 'cho_phan_hoi',
+      isNew: true,
+      lastActivityMs: nowMs,
+      createdAt: nowTime,
+      updatedAt: nowTime,
+      messages: appendedMessages,
+    }
+    const nextThreads = [newThread, ...supportThreads]
+    setSupportThreads(nextThreads)
+    saveSupportThreadsStore(nextThreads)
+    if (!payload.silent) {
+      notify('Đã kết nối và gửi yêu cầu tới Chăm sóc khách hàng.')
+    }
+    return newThread.id
+  }
+
+  const handleMarkThreadSeen = (threadId: string) => {
+    setSupportThreads((prev) => {
+      const nextThreads = prev.map((t) =>
+        t.id === threadId ? { ...t, isNew: false } : t,
+      )
+      saveSupportThreadsStore(nextThreads)
+      return nextThreads
+    })
+  }
+
+  const handleCskhReplyThread = (threadId: string, content: string) => {
+    const staffName =
+      currentUser?.role === 'cskh' ? currentUser.hoTen : 'Nhân viên CSKH'
+    const nowMs = Date.now()
+    const nowTime = `${getTodayDdmmyyyy()} ${new Date().toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+    })}`
+    const nextThreads = supportThreads.map((t) =>
+      t.id === threadId
+        ? {
+            ...t,
+            status: 'da_phan_hoi' as const,
+            isNew: false,
+            lastActivityMs: nowMs,
+            updatedAt: nowTime,
+            messages: [
+              ...t.messages,
+              {
+                id: `msg-${nowMs}`,
+                sender: 'cskh' as const,
+                senderName: `${staffName} (CSKH)`,
+                content,
+                timestamp: nowTime,
+              },
+            ],
+          }
+        : t,
+    )
+    setSupportThreads(nextThreads)
+    saveSupportThreadsStore(nextThreads)
+    notify('Đã gửi phản hồi tới khách hàng.')
+  }
+
   const renderToastAndSwitcher = () => (
     <>
       {toast && (
@@ -797,62 +1298,122 @@ export function App() {
 
         {switcherOpen && (
           <div className="route-tab-menu" role="menu">
-            <div className="route-tab-menu-title">Route nhanh</div>
-            <button
-              type="button"
-              role="menuitem"
-              className={`route-tab-item ${route.area === 'client' && route.page === 'home' ? 'active' : ''}`}
-              onClick={() => {
-                navigateTo('/')
-                setSwitcherOpen(false)
-              }}
-            >
-              / (Khách)
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={`route-tab-item ${route.area === 'client' && route.page === 'tours' ? 'active' : ''}`}
-              onClick={() => {
-                navigateTo('/tours')
-                setSwitcherOpen(false)
-              }}
-            >
-              /tours
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={`route-tab-item ${route.area === 'client' && route.page === 'member' ? 'active' : ''}`}
-              onClick={() => {
-                navigateTo('/member')
-                setSwitcherOpen(false)
-              }}
-            >
-              /member
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={`route-tab-item ${route.area === 'client' && route.page === 'login' ? 'active' : ''}`}
-              onClick={() => {
-                navigateTo('/login')
-                setSwitcherOpen(false)
-              }}
-            >
-              /login
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={`route-tab-item ${route.area === 'admin' ? 'active' : ''}`}
-              onClick={() => {
-                navigateTo('/admin/bookings')
-                setSwitcherOpen(false)
-              }}
-            >
-              /admin/*
-            </button>
+            {route.area === 'admin' && currentUser?.role === 'admin' ? (
+              <>
+                <div className="route-tab-menu-title">Route nhanh · Admin</div>
+                {(
+                  [
+                    { page: 'customers', label: 'Quản lý khách hàng & Admin', path: '/admin/customers' },
+                    { page: 'tours', label: 'Quản lý thông tin tour', path: '/admin/tours' },
+                    { page: 'bookings', label: 'Quản lý đặt tour', path: '/admin/bookings' },
+                    { page: 'reports', label: 'Báo cáo thống kê', path: '/admin/reports' },
+                    { page: 'profile', label: 'Hồ sơ cá nhân', path: '/admin/profile' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.page}
+                    type="button"
+                    role="menuitem"
+                    className={`route-tab-item ${route.page === item.page ? 'active' : ''}`}
+                    onClick={() => {
+                      navigateTo(item.path)
+                      setSwitcherOpen(false)
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </>
+            ) : route.area === 'cskh' && currentUser?.role === 'cskh' ? (
+              <>
+                <div className="route-tab-menu-title">Route nhanh · CSKH</div>
+                {(
+                  [
+                    { page: 'vehicles', label: 'Đội xe du lịch (15 xe)', path: '/cskh/vehicles' },
+                    { page: 'hotels', label: 'Khách sạn liên kết', path: '/cskh/hotels' },
+                    { page: 'tickets', label: 'Vé tham quan & Địa điểm', path: '/cskh/tickets' },
+                    { page: 'bookings', label: 'Tra cứu đặt vé & tour', path: '/cskh/bookings' },
+                    { page: 'inbox', label: 'Hộp thư Chatbot', path: '/cskh/inbox' },
+                    { page: 'profile', label: 'Hồ sơ cá nhân', path: '/cskh/profile' },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.page}
+                    type="button"
+                    role="menuitem"
+                    className={`route-tab-item ${route.page === item.page ? 'active' : ''}`}
+                    onClick={() => {
+                      navigateTo(item.path)
+                      setSwitcherOpen(false)
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </>
+            ) : (
+              <>
+                <div className="route-tab-menu-title">Route nhanh · Khách hàng</div>
+                {[
+                  {
+                    key: 'home',
+                    label: 'Trang chủ',
+                    path: '/',
+                    active: route.area === 'client' && route.page === 'home',
+                  },
+                  {
+                    key: 'tours',
+                    label: 'Xem danh sách tour',
+                    path: '/tours',
+                    active:
+                      route.area === 'client' &&
+                      (route.page === 'tours' || route.page === 'tour-detail'),
+                  },
+                  ...(currentUser?.role !== 'admin' && currentUser?.role !== 'cskh'
+                    ? [
+                        {
+                          key: 'member',
+                          label: 'Đơn của tôi',
+                          path: '/member',
+                          active:
+                            route.area === 'client' && route.page === 'member',
+                        },
+                      ]
+                    : []),
+                  ...(!currentUser
+                    ? [
+                        {
+                          key: 'login',
+                          label: 'Đăng nhập',
+                          path: '/login',
+                          active:
+                            route.area === 'client' && route.page === 'login',
+                        },
+                        {
+                          key: 'register',
+                          label: 'Đăng ký',
+                          path: '/register',
+                          active:
+                            route.area === 'client' && route.page === 'register',
+                        },
+                      ]
+                    : []),
+                ].map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="menuitem"
+                    className={`route-tab-item ${item.active ? 'active' : ''}`}
+                    onClick={() => {
+                      navigateTo(item.path)
+                      setSwitcherOpen(false)
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
         )}
       </div>
@@ -908,11 +1469,53 @@ export function App() {
               onCreateAdmin={handleCreateAdmin}
               onSaveTour={handleSaveTour}
               onDeleteTour={handleDeleteTour}
+              onProcessOverdueWaitlist={handleAdminProcessOverdueWaitlist}
               onGoPublicSite={() => navigateTo('/')}
               onLogout={handleAdminLogout}
             />
           )}
         </AdminGuard>
+        {renderToastAndSwitcher()}
+      </>
+    )
+  }
+
+  // =========================================================================
+  // PHÂN HỆ CHĂM SÓC KHÁCH HÀNG (CSKH AREA: /cskh/* — CHỈ XEM & TRẢ LỜI CHATBOT)
+  // =========================================================================
+  if (route.area === 'cskh') {
+    const cskhSection: CskhSectionKey =
+      route.page === 'hotels' ||
+      route.page === 'tickets' ||
+      route.page === 'bookings' ||
+      route.page === 'inbox' ||
+      route.page === 'profile'
+        ? route.page
+        : 'vehicles'
+
+    return (
+      <>
+        <CskhGuard
+          currentUser={currentUser}
+          onRedirectToLogin={() => navigateTo('/login', true)}
+          onGoClientHome={() => navigateTo('/')}
+          onGoLogin={() => navigateTo('/login')}
+        >
+          {currentUser?.role === 'cskh' && (
+            <CskhPage
+              activeSection={cskhSection}
+              currentUser={currentUser}
+              tours={tours}
+              orders={orders}
+              supportThreads={supportThreads}
+              onReplyThread={handleCskhReplyThread}
+              onMarkThreadSeen={handleMarkThreadSeen}
+              onNavigateCskh={(path) => navigateTo(path)}
+              onGoPublicSite={() => navigateTo('/')}
+              onLogout={handleAdminLogout}
+            />
+          )}
+        </CskhGuard>
         {renderToastAndSwitcher()}
       </>
     )
@@ -937,7 +1540,20 @@ export function App() {
       <ClientLayout
         activeNav={activeNav}
         currentUser={currentUser}
+        tours={tours}
+        orders={orders}
+        supportThreads={supportThreads}
         onNavigate={(path) => navigateTo(path)}
+        onSelectTour={(tourId) => {
+          setSelectedTourId(tourId)
+          navigateTo(`/tours/${encodeURIComponent(tourId)}`)
+          window.scrollTo({ top: 0, behavior: 'smooth' })
+        }}
+        onRequireLogin={() => {
+          notify('Vui lòng đăng nhập tài khoản để đặt câu hỏi cho Mini Thalassa và CSKH.')
+          navigateTo('/login')
+        }}
+        onSendSupportMessage={handleSendSupportMessage}
         onLogout={handleClientLogout}
       >
         {(route.page === 'home' || route.page === 'tours') && (
@@ -961,6 +1577,7 @@ export function App() {
             key={`${selectedTour.id}-${currentUser?.id ?? 'guest'}`}
             tour={selectedTour}
             pendingSeats={selectedTourPendingSeats}
+            waitlistSeats={selectedTourWaitlistSeats}
             currentUser={currentUser}
             onBack={() => navigateTo('/tours')}
             onRequireLogin={() => {
@@ -985,7 +1602,6 @@ export function App() {
             onSwitchPath={(path) => navigateTo(path)}
             onLoginSubmit={handleClientLoginSubmit}
             onRegisterSubmit={handleClientRegisterSubmit}
-            onQuickCustomerDemoLogin={handleQuickCustomerDemoLogin}
           />
         )}
 
@@ -995,14 +1611,18 @@ export function App() {
             onGoLogin={() => navigateTo('/login')}
             onGoHome={() => navigateTo('/')}
             onGoAdmin={() => navigateTo('/admin/reports')}
+            onGoCskh={() => navigateTo('/cskh/vehicles')}
           >
-            {currentUser && currentUser.role !== 'admin' && (
+            {currentUser &&
+              currentUser.role !== 'admin' &&
+              currentUser.role !== 'cskh' && (
               <MemberPage
                 currentUser={currentUser}
                 orders={orders}
                 onUpdateProfile={handleUpdateProfile}
                 onChangePassword={() => notify('Đã đổi mật khẩu thành công.')}
                 onCancelOrder={handleCancelOrder}
+                onConfirmAndPayOrder={handleMemberConfirmAndPay}
                 onLogout={handleClientLogout}
               />
             )}

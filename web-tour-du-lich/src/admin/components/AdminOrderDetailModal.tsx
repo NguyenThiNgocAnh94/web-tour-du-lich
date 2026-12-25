@@ -1,7 +1,11 @@
 import { useState } from 'react'
 import {
+  isOrderReadyForForfeiture,
+} from '../../shared/lib/waitlistEngine'
+import {
   ORDER_FLOW_STEPS,
   ORDER_STATUS_META,
+  isTerminalOrderStatus,
   type BookingOrder,
   type OrderStatus,
   type Tour,
@@ -60,8 +64,9 @@ export function AdminOrderDetailModal({
   onTransitionOrder,
   onAddPayment,
 }: AdminOrderDetailModalProps) {
-  const isTerminal =
-    order.trangThai === 'da_di_tour' || order.trangThai === 'da_huy'
+  const isTerminal = isTerminalOrderStatus(order.trangThai)
+  const isWaitlist = order.trangThai === 'danh_sach_cho'
+  const needsForfeitCheck = isOrderReadyForForfeiture(order)
 
   // Form điều chỉnh thông tin đặt tour
   const [selectedTourId, setSelectedTourId] = useState(order.tourId)
@@ -109,9 +114,11 @@ export function AdminOrderDetailModal({
     availableTours.find((t) => t.id === selectedTourId) ?? availableTours[0]
 
   const maxAllowedPassengers = activeTour
-    ? activeTour.id === order.tourId && order.trangThai !== 'da_huy'
+    ? activeTour.id === order.tourId && !isTerminal && !isWaitlist
       ? activeTour.soChoConLai + order.soKhach
-      : activeTour.soChoConLai
+      : isWaitlist
+        ? activeTour.soChoToiDa
+        : activeTour.soChoConLai
     : order.soKhach
 
   const unitPricePreview =
@@ -253,13 +260,14 @@ export function AdminOrderDetailModal({
         {/* Thanh tiến trình vòng đời đơn */}
         <div className="order-stepper" aria-label="Tiến trình trạng thái đơn">
           {ORDER_FLOW_STEPS.map((step, index) => {
-            const isCancelled = order.trangThai === 'da_huy'
-            const isDone = !isCancelled && currentStepIdx > index
-            const isCurrent = !isCancelled && currentStepIdx === index
+            const isAborted =
+              order.trangThai === 'da_huy' || order.trangThai === 'mat_coc'
+            const isDone = !isAborted && !isWaitlist && currentStepIdx > index
+            const isCurrent = !isAborted && !isWaitlist && currentStepIdx === index
             return (
               <div
                 key={step}
-                className={`order-step ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''} ${isCancelled ? 'cancelled' : ''}`}
+                className={`order-step ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''} ${isAborted ? 'cancelled' : ''}`}
               >
                 <span className="order-step-dot">{isDone ? '✓' : index + 1}</span>
                 <span className="order-step-label">
@@ -457,6 +465,26 @@ export function AdminOrderDetailModal({
               </div>
 
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {isWaitlist && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={(activeTour?.soChoConLai ?? 0) < order.soKhach}
+                    onClick={() => {
+                      onTransitionOrder(
+                        order.id,
+                        'cho_xac_nhan',
+                        undefined,
+                        statusReason.trim() ||
+                          'Admin chuyển từ danh sách chờ sang Chờ xác nhận',
+                      )
+                      setStatusReason('')
+                    }}
+                  >
+                    → Chuyển vào đơn ({activeTour?.soChoConLai ?? 0} chỗ trống)
+                  </button>
+                )}
+
                 {order.trangThai === 'cho_xac_nhan' && (
                   <button
                     type="button"
@@ -493,6 +521,25 @@ export function AdminOrderDetailModal({
                   </button>
                 )}
 
+                {!isTerminal && !isWaitlist && needsForfeitCheck && (
+                  <button
+                    type="button"
+                    className="btn btn-danger-outline btn-sm"
+                    onClick={() => {
+                      onTransitionOrder(
+                        order.id,
+                        'mat_coc',
+                        undefined,
+                        statusReason.trim() ||
+                          'Quá hạn xác nhận & thanh toán trước khởi hành 2 ngày — mất cọc, chuyển chỗ DS chờ',
+                      )
+                      setStatusReason('')
+                    }}
+                  >
+                    Xử lý mất cọc &amp; chuyển DS chờ
+                  </button>
+                )}
+
                 {!isTerminal && (
                   <button
                     type="button"
@@ -502,12 +549,17 @@ export function AdminOrderDetailModal({
                         order.id,
                         'da_huy',
                         undefined,
-                        statusReason.trim() || 'Admin hủy đơn và hoàn trả chỗ',
+                        statusReason.trim() ||
+                          (isWaitlist
+                            ? 'Admin hủy đăng ký danh sách chờ'
+                            : 'Admin hủy đơn và hoàn trả chỗ'),
                       )
                       setStatusReason('')
                     }}
                   >
-                    Hủy đơn (hoàn {order.soKhach} chỗ)
+                    {isWaitlist
+                      ? 'Hủy đăng ký chờ'
+                      : `Hủy đơn (hoàn ${order.soKhach} chỗ)`}
                   </button>
                 )}
 
@@ -568,7 +620,7 @@ export function AdminOrderDetailModal({
                 </div>
               )}
 
-              {order.trangThai !== 'da_huy' && (
+              {!isTerminal && !isWaitlist && (
                 <form className="booking-form" onSubmit={handleQuickPaymentSubmit} style={{ marginTop: 10 }}>
                   <div className="profile-grid">
                     <div className="field-group">

@@ -639,6 +639,7 @@
 @media (max-width: 768px) {
   .admin-shell {
     grid-template-columns: 1fr;
+    background-attachment: scroll;
   }
 
   .admin-sidebar {

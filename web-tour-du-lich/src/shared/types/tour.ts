@@ -1,4 +1,4 @@
-export type UserRole = 'guest' | 'member' | 'admin'
+export type UserRole = 'guest' | 'member' | 'cskh' | 'admin'
 
 export type TourRegion = 'mien_bac' | 'mien_trung' | 'mien_nam' | 'mien_tay'
 
@@ -60,11 +60,13 @@ export const PRICE_SEGMENT_OPTIONS: {
 ]
 
 export type OrderStatus =
+  | 'danh_sach_cho'
   | 'cho_xac_nhan'
   | 'da_xac_nhan'
   | 'da_dat_coc'
   | 'da_thanh_toan'
   | 'da_di_tour'
+  | 'mat_coc'
   | 'da_huy'
 
 export interface TourScheduleDay {
@@ -76,21 +78,44 @@ export interface TourScheduleDay {
 
 export interface Tour {
   id: string
+  maTour?: string
   tenTour: string
   diemDen: string
+  diemKhoiHanh?: string
   khuVuc?: TourRegion
   soNgay: number
   ngayKhoiHanh: string // dd/MM/yyyy
   ngayKhoiHanhList: string[] // danh sách ngày khởi hành để chọn khi đặt
   gia: number
+  giaGoc?: number
+  suatUuDai?: number
+  chuongTrinhUuDai?: string
   soChoToiDa: number
   soChoConLai: number
   moTa: string
   lichTrinh: TourScheduleDay[]
   thumbnailTheme: 'halong' | 'danang' | 'phuquoc' | 'sapa' | 'dalat' | 'nhatrang'
   anhBiaUrl?: string
+  anhBoSuuTap?: string[]
   ngayCapNhatGanNhat: string // dd/MM/yyyy
   daXoaMem?: boolean
+}
+
+export interface PromoCampaign {
+  id: string
+  tag: string
+  title: string
+  description: string
+  bannerTitle: string
+  bannerHighlight: string
+  bannerSub: string
+  bannerCta: string
+  discountBadge: string
+  giftNote: string
+  bannerImageUrl: string
+  bannerInsetImageUrl: string
+  accentTone: 'sunrise' | 'ocean' | 'forest' | 'sunset' | 'royal'
+  countdownSeconds: number
 }
 
 export interface PaymentRecord {
@@ -128,6 +153,9 @@ export interface BookingOrder {
   donGiaLucDat: number
   tongTien: number
   trangThai: OrderStatus
+  xacNhanDiTour?: boolean
+  thoiGianXacNhanDiTour?: string
+  daMatCoc?: boolean
   ghiChu?: string
   ngayCapNhatGanNhat?: string
   thanhToanList: PaymentRecord[]
@@ -140,20 +168,86 @@ export interface UserProfile {
   email: string
   soDienThoai: string
   diaChi: string
-  role: 'member' | 'admin'
+  role: 'member' | 'cskh' | 'admin'
   biKhoa: boolean
   ngayTao: string
+}
+
+export type VehicleStatus = 'dang_chay' | 'dang_trong'
+
+export interface FleetVehicle {
+  id: string
+  maXe: string
+  bienSo: string
+  loaiXe: string
+  soCho: number
+  taiXe: string
+  soDienThoai: string
+  trangThai: VehicleStatus
+  chuyenHienTai?: string
+  diemDen?: string
+  ngayKhoiHanh?: string
+}
+
+export interface PartnerHotel {
+  id: string
+  maKhachSan: string
+  tenKhachSan: string
+  tinhThanh: string
+  hangSao: number
+  tongPhong: number
+  phongDaDat: number
+  diaChi: string
+  tourLienKet: string
+  giaThamKhao: number
+}
+
+export interface AttractionTicket {
+  id: string
+  maVe: string
+  tenDiaDiem: string
+  tinhThanh: string
+  loaiVe: string
+  tongVeNgay: number
+  daXuat: number
+  giaVe: number
+  gioMoCua: string
+  tourLienKet: string
+}
+
+export interface SupportMessage {
+  id: string
+  sender: 'customer' | 'cskh' | 'bot'
+  senderName: string
+  content: string
+  timestamp: string
+}
+
+export interface SupportThread {
+  id: string
+  customerName: string
+  customerEmail: string
+  customerPhone?: string
+  subject: string
+  status: 'cho_phan_hoi' | 'da_phan_hoi'
+  isNew?: boolean
+  lastActivityMs?: number
+  createdAt: string
+  updatedAt: string
+  messages: SupportMessage[]
 }
 
 export const ORDER_STATUS_META: Record<
   OrderStatus,
   { label: string; badgeClass: string }
 > = {
+  danh_sach_cho: { label: 'Danh sách chờ', badgeClass: 'badge-purple' },
   cho_xac_nhan: { label: 'Chờ xác nhận', badgeClass: 'badge-amber' },
   da_xac_nhan: { label: 'Đã xác nhận', badgeClass: 'badge-blue' },
   da_dat_coc: { label: 'Đã đặt cọc', badgeClass: 'badge-indigo' },
   da_thanh_toan: { label: 'Đã thanh toán', badgeClass: 'badge-emerald' },
   da_di_tour: { label: 'Đã đi tour', badgeClass: 'badge-teal' },
+  mat_coc: { label: 'Mất cọc / Quá hạn', badgeClass: 'badge-red' },
   da_huy: { label: 'Đã hủy', badgeClass: 'badge-red' },
 }
 
@@ -164,3 +258,7 @@ export const ORDER_FLOW_STEPS: OrderStatus[] = [
   'da_thanh_toan',
   'da_di_tour',
 ]
+
+export function isTerminalOrderStatus(status: OrderStatus): boolean {
+  return status === 'da_di_tour' || status === 'da_huy' || status === 'mat_coc'
+}
